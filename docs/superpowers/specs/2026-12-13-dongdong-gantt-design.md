@@ -1,0 +1,191 @@
+# 咚咚清单（任务清单 + 长周期项目甘特管理平台）系统设计规格说明书
+
+- **日期**：2026-12-13
+- **技术栈**：React + TypeScript + MUI (Google Material Design 3) + NestJS + Prisma + PostgreSQL 16 + Docker Compose
+- **交互原型参考**：
+  - PC 端原型：`prototypes/pc-prototype.html`
+  - 移动端原型：`prototypes/mobile-prototype.html`
+
+---
+
+## 1. 产品目标与核心边界
+
+构建一套支持 **PC 端 + 移动端响应式 Web** 的研发项目任务清单（滴答清单体验）与长周期项目甘特图协同平台，满足以下核心诉求：
+
+1. **审核/邀请制账号体系**：首位初始化用户默认成为系统管理员；新用户可通过一次性/限时邀请码直接注册激活，或提交注册申请后由系统管理员审核通过方可登录。
+2. **全员透明查看，按项目多角色并集编辑**：
+   - 所有已审核通过的登录用户对全部项目、阶段、里程碑、任务清单、甘特图、工时统计、评论与变更日志拥有一致的只读查看权限（个人收集箱除外，收集箱仅创建者本人可见）。
+   - 编辑权限按项目内分配的角色集合取**并集**。同一成员在同一项目可同时拥有多个角色（例如 `前端负责人` + `小组员`）。
+3. **双项目生命周期模型**：
+   - **合同项目（`CONTRACT`）**：创建时自动初始化固定 5 大标准阶段——`项目前期准备`、`项目评审`、`项目开发中`、`项目中期验收`、`项目终验`。
+   - **非合同项目（`NON_CONTRACT`）**：自定义维护「项目时间节点（里程碑）」与「任务时间节点」。
+4. **研发真实协作流支持**：
+   - 支持 **「后端接口评审 → 前后端同步并行开发（SS）→ 开发尾声重叠进入联调（FF/FS）」**。
+   - 新增 **`联调（INTEGRATION）`** 协作领域，同时允许 `项目经理`、`前端负责人`、`后端负责人` 共同编辑与排期。
+5. **长跨度甘特图（数月～一年以上）与多维工时统计**：
+   - PC 端支持 `日 / 周 / 月 / 季 / 全览(Fit)` 5 级缩放、双层粘性时间表头、阶段折叠、窄条外部标签、点击定位、今日基准线、拖拽改期及 3 类语义依赖连线（`FS` 串行、`SS` 同步并行、`FF` 联调汇合）。
+   - 移动端提供 **竖向路线图（长周期推荐）** 与 **横向甘特轴（支持月/季/全览及宽屏轴切换）** 双模式。
+   - 项目头部常驻可折叠「工时一览条」：同时展示 **项目总用时**、**我在本项目的用时**、以及 **各分工人员 / 职能领域用时明细**（预计 vs 实际 vs 偏差）。
+6. **评论支持直接粘贴图片与附件 + Docker 持久化可迁移**：
+   - 评论框支持 `Ctrl+V` 直接粘贴截图、拖拽上传文件、图片灯箱放大预览与附件下载。
+   - PostgreSQL 数据与上传附件均挂载宿主机持久化目录，结合 `Prisma Migrate` 版本化迁移与一键备份/恢复脚本，保障多次迭代升级零丢数。
+
+---
+
+## 2. 角色与多角色并集权限矩阵
+
+### 2.1 系统级标记（`users` 表）
+- `isSystemAdmin`：系统管理员。可审核注册用户、启停账号、授予/回收 `canCreateProject` 资格、生成邀请码，并拥有所有项目的兜底管理权。
+- `canCreateProject`：项目经理资格。可新建项目，创建后自动成为该项目的 `PM`（项目经理）。
+
+### 2.2 项目级角色（`ProjectRole` 枚举数组，单人可多选，权限取并集）
+6 种角色：`PM`（项目经理）、`PRODUCT`（产品经理）、`UI`（UI设计）、`BACKEND`（后端负责人）、`FRONTEND`（前端负责人）、`MEMBER`（小组员）。
+
+| 操作项 | PM | PRODUCT | UI | BACKEND | FRONTEND | MEMBER |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 查看全部项目、阶段、里程碑、任务、甘特图、工时、日志 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 编辑项目信息、归档项目、增删项目成员及分配角色 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 编辑合同项目 5 大阶段起止时间 / 非合同项目里程碑节点 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 新建/编辑/删除/指派/排期/估时 `产品 (PRODUCT)` 任务 | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| 新建/编辑/删除/指派/排期/估时 `UI设计 (UI)` 任务 | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ |
+| 新建/编辑/删除/指派/排期/估时 `后端 (BACKEND)` 任务 | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| 新建/编辑/删除/指派/排期/估时 `前端 (FRONTEND)` 任务 | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| 新建/编辑/删除/指派/排期/估时 `联调 (INTEGRATION)` 任务 | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ |
+| 新建/编辑/删除/指派/排期/估时 `通用 (GENERAL)` 任务 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 更新**指派给自己**任务的状态、进度、实际耗时、子任务勾选 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 在任意项目任务下发表评论、粘贴截图与上传附件 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 管理个人收集箱（私密待办；有对应领域权限时可转入项目） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+> **字段级写保护约束**：当用户仅因 `task.assigneeId === currentUser.id` 获得执行人编辑权（而无对应领域的负责人/PM 权限）时，后端仅允许其修改 `status`、`progress`、`actualHours` 及子任务完成态；若请求体试图修改 `title`、`domain`、`assigneeId`、`startDate`、`endDate`、`estimatedHours` 或依赖关系，后端直接返回 `403 Forbidden`。
+
+---
+
+## 3. 前端架构设计（Google Material Design 3）
+
+### 3.1 目录与模块划分（`frontend/`）
+- **核心技术**：React 18 + TypeScript + Vite + `@mui/material` v6（M3 定制主题）+ `@tanstack/react-query` + `react-router-dom` + `dayjs` + `html-to-image`（甘特图导出 PNG）。
+- **设计 Token**：
+  - Primary `#1A73E8`，Primary Container `#D3E3FD`，Secondary Container `#C2E7FF`，Surface `#F8FAFD`，Error `#B3261E`，Success `#137333`。
+  - 6 大任务领域采用独立柔和 Tonal Chip 配色（产品紫、UI 粉、前端蓝、后端绿、联调橙、通用灰）。
+  - 所有日期、工时、百分比、偏差统一启用 `font-variant-numeric: tabular-nums`。
+- **响应式断点**：
+  - **PC 端（`>= 1024px`）**：左侧可折叠 Navigation Drawer（248px）+ 中间主工作区（清单 / 甘特图 / 工时统计 / 成员设置）+ 右侧任务详情抽屉（380px）。
+  - **平板/移动端（`< 1024px`）**：顶部精简 AppBar + 底部 4 入口 M3 Navigation Bar（`今日` / `项目` / `甘特` / `我的`）+ 右下角角色感知 FAB + M3 Modal Bottom Sheet 任务抽屉。
+- **核心前端单元**：
+  - `useProjectPermissions(project)`：统一输出当前用户在目标项目的细粒度能力布尔值，驱动表单只读态与权限提示 Tooltip。
+  - `HoursSummaryStrip`：展示项目总用时、我在本项目的用时、按分工人员/按职能领域工时胶囊，支持一键折叠与点击联动筛选。
+  - `LongSpanGantt`（PC）与 `MobileDualGantt`（移动端竖向路线图 + 横向宽屏甘特轴）。
+  - `RichCommentComposer`：监听 `onPaste` 剪贴板图片/文件、`onDrop` 拖拽文件及文件选择器，先调 `/api/uploads` 获取附件 ID，再随评论提交。
+
+---
+
+## 4. 后端架构设计（NestJS 模块化）
+
+### 4.1 模块边界（`backend/src/`）
+1. **`PrismaModule`**：全局数据库连接池管理与优雅关闭。
+2. **`AuthModule`**：
+   - `POST /api/auth/register`：首个注册用户（当 `users` 表为空时）自动设为 `APPROVED` + `isSystemAdmin: true` + `canCreateProject: true`；其余用户若携带有效邀请码则直接 `APPROVED`，否则为 `PENDING` 待审核状态。
+   - `POST /api/auth/login`：校验密码并检查 `status === 'APPROVED'`（`PENDING` 提示“账号正在等待管理员审核”，`DISABLED` 提示“账号已停用”），签发 JWT。
+   - `GET /api/auth/me`、`PATCH /api/auth/profile`、`PATCH /api/auth/password`。
+3. **`AdminModule`**（需 `SystemAdminGuard`）：
+   - `GET /api/admin/users`：查询全部用户与待审核列表。
+   - `PATCH /api/admin/users/:id`：审批通过、停用/启用账号、开关 `canCreateProject`。
+   - `GET /api/admin/invites`、`POST /api/admin/invites`：生成一次性或指定次数/有效期的注册邀请码。
+4. **`PermissionModule`（纯逻辑核心服务 `PermissionService`）**：
+   - 集中实现第 2 节多角色并集鉴权与字段级修改白名单校验，无控制器耦合，便于独立高覆盖率单元测试。
+5. **`ProjectsModule`**：
+   - `GET /api/projects`、`GET /api/projects/:id`：全员可读。
+   - `POST /api/projects`：校验 `canCreateProject || isSystemAdmin`；事务内创建项目、写入创建者为 `['PM']`，若是 `CONTRACT` 类型则自动插入 5 个标准阶段。
+   - `PATCH /api/projects/:id`、`PUT /api/projects/:id/members`：仅该项目 `PM` 或系统管理员可操作。
+   - `PATCH /api/projects/:id/phases/:phaseId`：编辑合同项目 5 阶段起止日期与状态（仅 `PM`）。
+   - `POST / PATCH / DELETE /api/projects/:id/milestones/...`：管理非合同项目时间节点（仅 `PM`）。
+   - `GET /api/projects/:id/hours-summary`：实时聚合项目总工时、当前登录用户工时、各分工成员工时、各领域工时与各阶段工时。
+   - `GET /api/projects/:id/export/csv`：导出带 UTF-8 BOM 的 Excel 兼容 CSV 报表。
+6. **`TasksModule`**：
+   - `GET /api/tasks`：支持视图查询（`scope=inbox|today|next7days|my|project`）及领域/负责人/状态筛选；严格保证 `inbox` 任务仅返回 `creatorId === user.id`。
+   - `POST /api/tasks`、`PATCH /api/tasks/:id`、`DELETE /api/tasks/:id`：通过 `PermissionService` 校验领域与字段级权限；每次关键字段变更在同一数据库事务内自动写入 `task_audit_logs`。
+   - `POST / PATCH / DELETE /api/tasks/:id/subtasks/...`：子任务增删改与勾选。
+   - `PUT /api/tasks/:id/dependencies`：更新任务前置依赖列表（支持 `FS` / `SS` / `FF` / `SF` 与 `lagDays`），内置有向无环图（DFS）防循环依赖检测。
+7. **`CommentsModule` & `UploadsModule`**：
+   - `POST /api/uploads`：使用 Multer 存储到持久化目录 `/app/uploads/YYYY-MM/`，生成 UUID 文件名，限制单文件 `<= 20MB` 且校验安全扩展名白名单，写入 `attachments` 表返回附件元数据。
+   - `GET /api/tasks/:id/comments`、`POST /api/tasks/:id/comments`：全员可发表图文/附件评论。
+
+### 4.2 错误处理与安全规范
+- 全局 `ValidationPipe`（`whitelist: true`, `transform: true`）校验所有 DTO。
+- 密码统一使用 `bcrypt`（cost 10）哈希存储，返回用户信息时一律剔除 `passwordHash`。
+- 上传文件禁止可执行脚本类型（`.exe`, `.sh`, `.bat`, `.php`, `.jsp`, `.html`），非图片附件下载响应头强制携带 `Content-Disposition: attachment` 防止存储型 XSS。
+
+---
+
+## 5. PostgreSQL 数据库设计（Prisma Schema 模型）
+
+```mermaid
+erDiagram
+    USERS ||--o{ PROJECT_MEMBERS : joins
+    PROJECTS ||--o{ PROJECT_MEMBERS : has
+    PROJECTS ||--o{ PROJECT_PHASES : has_5_phases
+    PROJECTS ||--o{ PROJECT_MILESTONES : has_milestones
+    PROJECTS ||--o{ TASKS : contains
+    USERS ||--o{ TASKS : assigned_to
+    TASKS ||--o{ SUBTASKS : splits_into
+    TASKS ||--o{ TASK_DEPENDENCIES : depends_on
+    TASKS ||--o{ TASK_COMMENTS : discussed_in
+    TASK_COMMENTS ||--o{ ATTACHMENTS : includes
+    TASKS ||--o{ TASK_AUDIT_LOGS : audited_by
+```
+
+### 5.1 枚举定义
+- `UserStatus`：`PENDING` | `APPROVED` | `DISABLED`
+- `ProjectType`：`CONTRACT` | `NON_CONTRACT`
+- `ProjectStatus`：`PLANNING` | `ACTIVE` | `PAUSED` | `COMPLETED` | `ARCHIVED`
+- `ProjectRole`：`PM` | `PRODUCT` | `UI` | `BACKEND` | `FRONTEND` | `MEMBER`
+- `PhaseStatus`：`NOT_STARTED` | `IN_PROGRESS` | `COMPLETED`
+- `TaskDomain`：`PRODUCT` | `UI` | `FRONTEND` | `BACKEND` | `INTEGRATION` | `GENERAL`
+- `TaskPriority`：`NONE` | `LOW` | `MEDIUM` | `HIGH`
+- `TaskStatus`：`TODO` | `IN_PROGRESS` | `DONE` | `BLOCKED`
+- `DependencyType`：`FS` | `SS` | `FF` | `SF`
+
+### 5.2 核心数据表清单
+1. **`users`**：`id (UUID PK)`, `email (Unique)`, `username (Unique)`, `password_hash`, `display_name`, `avatar_url`, `status (UserStatus)`, `is_system_admin (Boolean)`, `can_create_project (Boolean)`, `created_at`, `updated_at`。
+2. **`invite_codes`**：`id (UUID PK)`, `code (Unique)`, `max_uses (Int)`, `used_count (Int)`, `expires_at (Timestamp?)`, `created_by_id (FK users)`, `created_at`。
+3. **`projects`**：`id (UUID PK)`, `name`, `description`, `type (ProjectType)`, `status (ProjectStatus)`, `start_date (Date)`, `end_date (Date)`, `created_by_id (FK users)`, `created_at`, `updated_at`。
+4. **`project_members`**：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `user_id (FK users, Cascade)`, `roles (ProjectRole[])`（PostgreSQL 原生枚举数组）, `joined_at`；唯一索引 `(project_id, user_id)`。
+5. **`project_phases`**（合同项目 5 阶段）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `step_order (Int 1..5)`, `name`, `start_date (Date)`, `end_date (Date)`, `status (PhaseStatus)`, `remark`；唯一索引 `(project_id, step_order)`。
+6. **`project_milestones`**（非合同项目时间节点）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `name`, `target_date (Date)`, `status (PhaseStatus)`, `sort_order (Int)`, `remark`。
+7. **`tasks`**：`id (UUID PK)`, `project_id (FK projects?, null 表示个人收集箱)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `title`, `description`, `domain (TaskDomain)`, `priority (TaskPriority)`, `status (TaskStatus)`, `progress (Int 0..100)`, `start_date (Date?)`, `end_date (Date?)`, `estimated_hours (Decimal(8,1) default 0)`, `actual_hours (Decimal(8,1) default 0)`, `assignee_id (FK users?)`, `creator_id (FK users)`, `sort_order (Int)`, `completed_at`, `created_at`, `updated_at`；索引 `(project_id, phase_id)`、`assignee_id`、`end_date`。
+8. **`subtasks`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `title`, `is_done (Boolean)`, `sort_order (Int)`。
+9. **`task_dependencies`**：`id (UUID PK)`, `predecessor_id (FK tasks, Cascade)`, `successor_id (FK tasks, Cascade)`, `type (DependencyType default 'FS')`, `lag_days (Int default 0)`；唯一索引 `(predecessor_id, successor_id)`。
+10. **`task_comments`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `author_id (FK users)`, `content (Text)`, `created_at`。
+11. **`attachments`**：`id (UUID PK)`, `comment_id (FK task_comments?, Cascade)`, `task_id (FK tasks?, Cascade)`, `uploader_id (FK users)`, `original_name`, `stored_path`, `mime_type`, `size_bytes (Int)`, `is_image (Boolean)`, `created_at`。
+12. **`task_audit_logs`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `actor_id (FK users)`, `action`, `changes (JsonB)`, `summary`, `created_at`；索引 `(task_id, created_at DESC)`。
+
+---
+
+## 6. Docker 一键部署、数据持久化与多轮迭代迁移方案
+
+### 6.1 容器编排拓扑（`docker-compose.yml`）
+- **`db`（`postgres:16-alpine`）**：
+  - 宿主机持久化目录：`./data/postgres:/var/lib/postgresql/data`
+  - 配置 `pg_isready` 健康检查，确保数据库就绪后再启动后端。
+- **`backend`（`node:22-alpine` 多阶段构建）**：
+  - 宿主机持久化目录：`./data/uploads:/app/uploads`
+  - 启动入口脚本 `docker-entrypoint.sh` 自动依次执行：
+    1. `npx prisma migrate deploy`（在 PostgreSQL DDL 事务保护下自动应用所有新增版本迁移脚本，已有数据完好无损）；
+    2. 按需初始化种子检查（仅在空库首次启动时可选创建演示/初始数据，绝不覆盖生产数据）；
+    3. `node dist/main.js` 启动 API 服务。
+- **`frontend`（`nginx:alpine` 多阶段构建）**：
+  - 托管 React 静态产物，反向代理 `/api/*` 与 `/uploads/*` 至 `backend:3000`（设置 `client_max_body_size 25m` 支持大图/附件上传），对外暴露单一访问端口（默认 `8080`）。
+
+### 6.2 多次迭代升级与跨机器数据迁移流程
+提供跨平台运维脚本（Windows PowerShell `scripts/*.ps1` 与 Linux/macOS `scripts/*.sh`）：
+1. **一键备份（`backup.ps1` / `backup.sh`）**：调用容器内 `pg_dump -Fc` 导出压缩数据库快照，并将 `./data/uploads` 打包至 `./backups/YYYYMMDD-HHMMSS/`。
+2. **一键恢复/迁移新服务器（`restore.ps1` / `restore.sh`）**：在新服务器解压 `./backups/` 下的附件目录并执行 `pg_restore`，完整还原账号、项目、工时、甘特排期与历史评论图片。
+3. **无损迭代升级（`upgrade.ps1` / `upgrade.sh`）**：拉取新代码后自动先执行一次备份，随后执行 `docker compose up -d --build`，由 `prisma migrate deploy` 自动完成增量表结构演进。
+
+---
+
+## 7. 测试与验收策略
+
+1. **后端单元测试**：针对 `PermissionService`（覆盖 6 种角色单选/多角色并集、联调领域双端共管、执行人字段级越权拦截）及甘特依赖防循环（DAG 环检测）编写完整单元测试。
+2. **后端接口集成验证**：验证首个管理员注册、普通用户待审核拦截、管理员审核通过登录、合同项目自动生成 5 阶段、工时聚合计算（项目总计 / 我的工时 / 各人员与各领域工时）、评论图片/附件上传与变更日志落库。
+3. **前端与 Docker 端到端构建验证**：验证 TypeScript 类型检查、Vite 生产构建、`docker compose up -d --build` 容器健康启动及重启容器后的数据持久化保留。

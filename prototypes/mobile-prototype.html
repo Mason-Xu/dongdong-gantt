@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>咚咚清单 — 移动端交互原型 v2（长跨度甘特双模式 + 个人/分工工时）</title>
+<style>
+  :root {
+    --md-primary: #1a73e8;
+    --md-primary-container: #d3e3fd;
+    --md-on-primary-container: #041e49;
+    --md-secondary-container: #c2e7ff;
+    --md-on-secondary-container: #001d35;
+    --md-surface: #f8fafd;
+    --md-surface-lowest: #ffffff;
+    --md-surface-low: #f0f4f9;
+    --md-surface-container: #e9eef6;
+    --md-on-surface: #1f1f1f;
+    --md-on-surface-variant: #444746;
+    --md-outline-variant: #d3dbe5;
+    --md-error: #b3261e;
+    --md-error-container: #f9dedc;
+    --md-success: #137333;
+    --md-success-container: #e6f4ea;
+
+    --dom-product-bg: #f3e8fd; --dom-product-fg: #6b21a8;
+    --dom-ui-bg: #fce7f3; --dom-ui-fg: #9d174d;
+    --dom-fe-bg: #e0f2fe; --dom-fe-fg: #0369a1;
+    --dom-be-bg: #dcfce7; --dom-be-fg: #15803d;
+    --dom-int-bg: #ffedd5; --dom-int-fg: #c2410c;
+    --dom-gen-bg: #eef2f6; --dom-gen-fg: #475569;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: "Roboto", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    background: #e3e8ef; color: var(--md-on-surface);
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    padding: 12px 10px 22px; font-size: 14px;
+  }
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  .preview-controls {
+    width: 100%; max-width: 780px;
+    background: #0b57d0; color: #fff;
+    border-radius: 14px; padding: 9px 14px; margin-bottom: 12px;
+    display: flex; flex-direction: column; gap: 7px;
+    box-shadow: 0 4px 14px rgba(11,87,208,0.22);
+  }
+  .pc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+  .role-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+  .role-pill {
+    padding: 3px 9px; border-radius: 99px;
+    border: 1px solid rgba(255,255,255,0.4); background: rgba(255,255,255,0.1);
+    color: #fff; font-size: 11.5px; cursor: pointer; user-select: none;
+  }
+  .role-pill.active { background: #fff; color: #0b57d0; font-weight: 700; border-color: #fff; }
+
+  .phone-frame {
+    width: 396px; height: 812px;
+    background: var(--md-surface);
+    border-radius: 36px; border: 10px solid #1f2329;
+    box-shadow: 0 18px 48px rgba(0,0,0,0.24);
+    display: flex; flex-direction: column; overflow: hidden; position: relative;
+  }
+  body.fullscreen-mode { padding: 0; background: var(--md-surface); }
+  body.fullscreen-mode .preview-controls { border-radius: 0; max-width: 100%; margin-bottom: 0; }
+  body.fullscreen-mode .phone-frame { width: 100%; max-width: 580px; height: calc(100vh - 82px); border: none; border-radius: 0; box-shadow: none; }
+  @media (max-width: 520px) {
+    body { padding: 0; background: var(--md-surface); }
+    .preview-controls { border-radius: 0; margin-bottom: 0; }
+    .phone-frame { width: 100%; height: calc(100vh - 92px); border: none; border-radius: 0; box-shadow: none; }
+    .toggle-frame-btn { display: none; }
+  }
+
+  .m-appbar {
+    background: #fff; padding: 11px 14px 9px;
+    border-bottom: 1px solid var(--md-outline-variant); flex-shrink: 0;
+  }
+  .m-appbar-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .m-title { font-size: 17px; font-weight: 700; }
+  .m-sub-pill { font-size: 10.5px; padding: 2px 8px; border-radius: 99px; background: var(--md-primary-container); color: var(--md-on-primary-container); font-weight: 600; }
+  .m-proj-tabs { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; }
+  .m-chip {
+    padding: 4px 11px; border-radius: 99px;
+    border: 1px solid var(--md-outline-variant); background: #fff;
+    color: var(--md-on-surface-variant); font-size: 11.5px; white-space: nowrap; cursor: pointer;
+  }
+  .m-chip.active { background: var(--md-secondary-container); color: var(--md-on-secondary-container); border-color: transparent; font-weight: 600; }
+
+  .m-content { flex: 1; overflow-y: auto; padding: 10px 12px 84px; }
+
+  /* NEW: Mobile Hours Breakdown Card (Total + My Hours + Expandable Role/Person) */
+  .m-hours-card {
+    background: #fff;
+    border: 1px solid var(--md-outline-variant);
+    border-radius: 14px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .mh-top-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mh-stat {
+    padding: 8px 10px; border-radius: 10px;
+    background: var(--md-surface-low); border: 1px solid #e2e8f0;
+  }
+  .mh-stat.mine { background: #e8f0fe; border-color: #8ab4f8; }
+  .mh-lbl { font-size: 11px; color: var(--md-on-surface-variant); margin-bottom: 2px; }
+  .mh-stat.mine .mh-lbl { color: #0b57d0; font-weight: 600; }
+  .mh-num { font-size: 14px; font-weight: 700; }
+  .mh-sub { font-size: 10.5px; color: var(--md-on-surface-variant); margin-top: 2px; }
+  .mh-toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--md-outline-variant);
+    font-size: 11.5px; color: var(--md-primary); font-weight: 600; cursor: pointer;
+  }
+  .mh-list { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .mh-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; padding: 5px 8px; border-radius: 8px; background: var(--md-surface-low);
+  }
+  .mh-row.is-me { background: #edf4ff; border: 1px solid #a8c7fa; }
+  .over-txt { color: var(--md-error); font-weight: 700; }
+
+  /* Segmented Switch */
+  .m-seg {
+    display: grid; grid-template-columns: 1fr 1fr;
+    background: var(--md-surface-container);
+    padding: 3px; border-radius: 99px; margin-bottom: 10px;
+  }
+  .m-seg-btn {
+    border: none; background: transparent; padding: 6px 10px;
+    border-radius: 99px; font-size: 12px; font-weight: 600;
+    color: var(--md-on-surface-variant); cursor: pointer;
+  }
+  .m-seg-btn.active { background: #fff; color: var(--md-primary); box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+
+  /* Vertical Long-Span Roadmap Timeline (Mobile Hero View!) */
+  .tl-phase {
+    background: #fff; border: 1px solid var(--md-outline-variant);
+    border-radius: 14px; margin-bottom: 10px; overflow: hidden;
+  }
+  .tl-phase-hd {
+    padding: 11px 12px; cursor: pointer;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .tl-hd-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .tl-step {
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--md-primary); color: #fff; font-size: 11px; font-weight: 700;
+    display: inline-grid; place-items: center; margin-right: 6px; flex-shrink: 0;
+  }
+  .tl-span-track {
+    height: 8px; background: var(--md-surface-container);
+    border-radius: 99px; position: relative; overflow: hidden;
+  }
+  .tl-span-seg {
+    position: absolute; top: 0; bottom: 0;
+    background: #a8c7fa; border-radius: 99px;
+  }
+  .tl-span-prog {
+    height: 100%; background: var(--md-primary); border-radius: 99px;
+  }
+  .tl-today-dot {
+    position: absolute; top: -1px; bottom: -1px; width: 2px; background: var(--md-error);
+  }
+  .tl-tasks {
+    border-top: 1px solid #eef2f6; padding: 8px 10px;
+    background: #fafcff; display: flex; flex-direction: column; gap: 7px;
+  }
+  .tl-task-mini {
+    background: #fff; border: 1px solid #e4ebf3; border-radius: 10px;
+    padding: 8px 10px; cursor: pointer;
+  }
+
+  /* Horizontal Compact Mobile Gantt */
+  .mg-wrap { background: #fff; border: 1px solid var(--md-outline-variant); border-radius: 14px; overflow: hidden; }
+  .mg-toolbar {
+    padding: 7px 10px; background: var(--md-surface-low);
+    border-bottom: 1px solid var(--md-outline-variant);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  }
+  .mg-scroll { display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .mg-left {
+    width: 112px; flex-shrink: 0; position: sticky; left: 0; z-index: 4;
+    background: #fff; border-right: 1px solid var(--md-outline-variant);
+  }
+  .mg-left.hidden { display: none; }
+  .mg-left-hd {
+    height: 44px; padding: 0 8px; display: flex; align-items: center;
+    font-size: 11px; font-weight: 600; color: var(--md-on-surface-variant);
+    background: var(--md-surface-low); border-bottom: 1px solid var(--md-outline-variant);
+  }
+  .mg-row-label {
+    height: 34px; padding: 0 7px; display: flex; align-items: center; gap: 4px;
+    font-size: 11px; border-bottom: 1px solid #f1f4f8;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mg-row-label.phase { background: #f3f7fe; font-weight: 700; color: var(--md-on-primary-container); }
+
+  .mg-grid { position: relative; }
+  .mg-tier-top { height: 20px; position: relative; background: #e9eef6; border-bottom: 1px solid #dde3ea; }
+  .mg-tier-bot { height: 24px; position: relative; background: var(--md-surface-low); border-bottom: 1px solid var(--md-outline-variant); }
+  .mg-hcell {
+    position: absolute; top: 0; bottom: 0; border-right: 1px solid #d7dfe9;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; color: var(--md-on-surface-variant);
+  }
+  .mg-hcell.cur { background: #fce8e6; color: var(--md-error); font-weight: 700; }
+
+  .mg-line-row { height: 34px; position: relative; border-bottom: 1px solid #f1f4f8; }
+  .mg-line-row.phase { background: #fafcff; }
+  .mg-today-pin { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--md-error); z-index: 3; pointer-events: none; }
+  .mg-phase-bar {
+    position: absolute; top: 9px; height: 16px;
+    background: #c2e7ff; border: 1px solid #0b57d0; border-radius: 5px;
+    font-size: 9.5px; padding: 0 5px; color: #041e49; font-weight: 700;
+    display: flex; align-items: center; white-space: nowrap; overflow: hidden;
+  }
+  .mg-task-bar {
+    position: absolute; top: 6px; height: 22px;
+    border-radius: 6px; background: #4285f4; color: #fff;
+    font-size: 10px; padding: 0 6px; display: flex; align-items: center;
+    white-space: nowrap; overflow: hidden; cursor: pointer;
+  }
+  .mg-task-bar.done { background: #1e8e3e; }
+  .mg-task-bar.overdue { background: #d93025; }
+  .mg-ext {
+    position: absolute; top: 8px; font-size: 10.5px; color: var(--md-on-surface);
+    white-space: nowrap; background: rgba(255,255,255,0.85); padding: 0 4px; border-radius: 4px;
+  }
+  .mg-milestone { position: absolute; top: 10px; width: 13px; height: 13px; background: #7b1fa2; transform: rotate(45deg); border-radius: 2px; }
+
+  /* Task Cards */
+  .section-hd { display: flex; justify-content: space-between; margin: 9px 2px 7px; font-size: 12px; font-weight: 700; color: var(--md-on-surface-variant); }
+  .m-card {
+    background: #fff; border: 1px solid var(--md-outline-variant);
+    border-radius: 14px; padding: 11px 12px; margin-bottom: 9px; cursor: pointer;
+  }
+  .m-task-top { display: flex; align-items: flex-start; gap: 9px; }
+  .m-chk {
+    width: 19px; height: 19px; border-radius: 5px; border: 2px solid #747775;
+    display: grid; place-items: center; flex-shrink: 0; font-size: 11px; background: #fff;
+  }
+  .m-chk.done { background: var(--md-primary); border-color: var(--md-primary); color: #fff; }
+  .m-chk.high { border-color: #d93025; }
+  .m-chk.disabled { opacity: 0.4; }
+  .m-task-title { font-weight: 600; font-size: 13.5px; line-height: 1.35; }
+  .m-task-title.done { text-decoration: line-through; color: #747775; }
+  .m-task-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; padding-left: 28px; font-size: 11px; color: var(--md-on-surface-variant); }
+  .dom-badge { padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 600; }
+  .dom-PRODUCT { background: var(--dom-product-bg); color: var(--dom-product-fg); }
+  .dom-UI { background: var(--dom-ui-bg); color: var(--dom-ui-fg); }
+  .dom-FRONTEND { background: var(--dom-fe-bg); color: var(--dom-fe-fg); }
+  .dom-BACKEND { background: var(--dom-be-bg); color: var(--dom-be-fg); }
+  .dom-INTEGRATION { background: var(--dom-int-bg); color: var(--dom-int-fg); }
+  .dom-GENERAL { background: var(--dom-gen-bg); color: var(--dom-gen-fg); }
+  .overdue-pill { background: var(--md-error-container); color: var(--md-error); padding: 1px 6px; border-radius: 5px; font-weight: 600; }
+  .prog-bar { height: 4px; background: var(--md-surface-container); border-radius: 99px; overflow: hidden; margin: 7px 0 0 28px; }
+  .prog-fill { height: 100%; border-radius: 99px; }
+
+  .m-fab {
+    position: absolute; right: 14px; bottom: 80px; width: 50px; height: 50px;
+    border-radius: 15px; background: var(--md-primary-container); color: var(--md-on-primary-container);
+    border: none; box-shadow: 0 4px 12px rgba(26,115,232,0.28); font-size: 24px;
+    display: grid; place-items: center; cursor: pointer; z-index: 10;
+  }
+
+  .m-navbar {
+    height: 66px; background: var(--md-surface-low); border-top: 1px solid var(--md-outline-variant);
+    display: grid; grid-template-columns: repeat(4, 1fr); align-items: center; flex-shrink: 0; z-index: 15;
+  }
+  .m-nav-item { display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--md-on-surface-variant); font-size: 11px; font-weight: 500; cursor: pointer; }
+  .m-nav-pill { width: 50px; height: 26px; border-radius: 99px; display: grid; place-items: center; }
+  .m-nav-item.active .m-nav-pill { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+  .m-nav-item.active { color: var(--md-on-surface); font-weight: 700; }
+  .m-nav-item svg { width: 19px; height: 19px; }
+
+  .sheet-backdrop {
+    position: absolute; inset: 0; background: rgba(0,0,0,0.42);
+    opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 30;
+    display: flex; align-items: flex-end;
+  }
+  .sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+  .bottom-sheet {
+    width: 100%; max-height: 82%; background: #fff;
+    border-radius: 24px 24px 0 0; padding: 10px 16px 20px; overflow-y: auto;
+    transform: translateY(100%); transition: transform 0.24s cubic-bezier(0.2,0,0,1);
+  }
+  .sheet-backdrop.open .bottom-sheet { transform: translateY(0); }
+  .sheet-handle { width: 36px; height: 4px; border-radius: 99px; background: #c4c7c5; margin: 0 auto 10px; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 9px; }
+  .m-field label { display: block; font-size: 11px; color: var(--md-on-surface-variant); margin-bottom: 3px; }
+  .m-field input, .m-field select { width: 100%; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--md-outline-variant); font-size: 13px; background: #fff; }
+  .m-field input:disabled, .m-field select:disabled { background: var(--md-surface-low); color: #747775; }
+  .m-btn { padding: 9px 14px; border-radius: 99px; border: none; background: var(--md-primary); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .m-toast {
+    position: absolute; bottom: 78px; left: 50%; transform: translateX(-50%);
+    background: #303134; color: #fff; padding: 7px 13px; border-radius: 8px;
+    font-size: 12px; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 50; white-space: nowrap;
+  }
+  .m-toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div class="preview-controls">
+  <div class="pc-row">
+    <span><b>移动端原型 v2 · 长跨度甘特双模式 + 个人/分工工时</b></span>
+    <button class="role-pill toggle-frame-btn" onclick="document.body.classList.toggle('fullscreen-mode')">切换：手机框 / 自适应宽屏</button>
+  </div>
+  <div class="role-pills" id="mRolePills"></div>
+</div>
+
+<div class="phone-frame">
+  <header class="m-appbar" id="mAppBar"></header>
+  <main class="m-content" id="mContent"></main>
+  <button class="m-fab" id="mFab" onclick="openQuickAdd()">+</button>
+
+  <nav class="m-navbar">
+    <div class="m-nav-item" data-tab="today" onclick="switchTab('today')">
+      <div class="m-nav-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div>
+      <span>今日</span>
+    </div>
+    <div class="m-nav-item" data-tab="projects" onclick="switchTab('projects')">
+      <div class="m-nav-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h5l2 3h11v9a2 2 0 0 1-2 2H3z"/><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3"/></svg></div>
+      <span>项目</span>
+    </div>
+    <div class="m-nav-item active" data-tab="gantt" onclick="switchTab('gantt')">
+      <div class="m-nav-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="14" y2="6"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="6" y1="18" x2="16" y2="18"/></svg></div>
+      <span>甘特</span>
+    </div>
+    <div class="m-nav-item" data-tab="profile" onclick="switchTab('profile')">
+      <div class="m-nav-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
+      <span>我的</span>
+    </div>
+  </nav>
+
+  <div class="sheet-backdrop" id="sheetBackdrop" onclick="if(event.target===this) closeSheet()">
+    <div class="bottom-sheet" id="sheetBody"></div>
+  </div>
+  <div class="m-toast" id="mToast"></div>
+</div>
+
+<script>
+const TODAY = '2026-06-18';
+const ME = '陈明';
+const ROLES = [
+  { id: 'PM', label: '项目经理' }, { id: 'PRODUCT', label: '产品经理' },
+  { id: 'UI', label: 'UI设计' }, { id: 'BACKEND', label: '后端负责人' },
+  { id: 'FRONTEND', label: '前端负责人' }, { id: 'MEMBER', label: '小组员' }
+];
+const DOM = { PRODUCT: '产品', UI: 'UI设计', FRONTEND: '前端', BACKEND: '后端', INTEGRATION: '联调', GENERAL: '通用' };
+
+let activeRoles = new Set(['FRONTEND', 'MEMBER']);
+let activeTab = 'gantt'; // Default to Gantt so user immediately sees Mobile Long-Span UX!
+let activeProjId = 'p1';
+let ganttMode = 'timeline'; // 'timeline' (vertical roadmap) | 'axis' (horizontal zoomable)
+let axisZoom = 'month'; // 'month' | 'quarter' | 'fit' | 'week'
+let hideLeftAxis = false;
+let hoursExpanded = true;
+let hoursDim = 'person'; // 'person' | 'domain'
+let expandedTlPhases = new Set(['ph3']);
+
+const projects = {
+  p1: {
+    id: 'p1', name: '智慧园区 V2.0 (11个月)', type: 'CONTRACT', start: '2026-01-05', end: '2026-11-30',
+    phases: [
+      { id: 'ph1', step: 1, name: '项目前期准备', start: '2026-01-05', end: '2026-02-15', status: '已完成' },
+      { id: 'ph2', step: 2, name: '项目评审', start: '2026-02-16', end: '2026-03-25', status: '已完成' },
+      { id: 'ph3', step: 3, name: '项目开发中', start: '2026-03-26', end: '2026-08-31', status: '进行中' },
+      { id: 'ph4', step: 4, name: '项目中期验收', start: '2026-09-01', end: '2026-10-05', status: '未开始' },
+      { id: 'ph5', step: 5, name: '项目终验', start: '2026-10-06', end: '2026-11-30', status: '未开始' }
+    ]
+  },
+  p2: {
+    id: 'p2', name: '效率工具重构 (5个月)', type: 'NON_CONTRACT', start: '2026-04-01', end: '2026-08-30',
+    milestones: [
+      { id: 'm1', name: '技术方案定稿', date: '2026-04-28', status: '已完成' },
+      { id: 'm2', name: '内部灰度发布', date: '2026-07-10', status: '进行中' },
+      { id: 'm3', name: '全员正式上线', date: '2026-08-25', status: '未开始' }
+    ]
+  }
+};
+
+let tasks = [
+  { id: 't1', proj: 'p1', phase: 'ph1', title: '园区业务调研与合同需求整理', domain: 'PRODUCT', assignee: '林晓', status: '已完成', progress: 100, start: '2026-01-05', end: '2026-02-12', est: 48, act: 45, priority: 'high' },
+  { id: 't2', proj: 'p1', phase: 'ph2', title: 'Google M3 视觉高保真评审', domain: 'UI', assignee: '苏晴', status: '已完成', progress: 100, start: '2026-02-16', end: '2026-03-22', est: 40, act: 46, priority: 'high' },
+  { id: 't3a', proj: 'p1', phase: 'ph3', title: '后端接口契约设计与接口评审', domain: 'BACKEND', assignee: '周浩', status: '已完成', progress: 100, start: '2026-03-26', end: '2026-04-12', est: 24, act: 24, priority: 'high' },
+  { id: 't3', proj: 'p1', phase: 'ph3', title: '后端核心业务 & 设备 API（并行）', domain: 'BACKEND', assignee: '周浩', status: '进行中', progress: 80, start: '2026-04-13', end: '2026-06-12', est: 80, act: 88, priority: 'high' },
+  { id: 't4', proj: 'p1', phase: 'ph3', title: '前端工作台与甘特（与后端同步并行）', domain: 'FRONTEND', assignee: '陈明', status: '进行中', progress: 70, start: '2026-04-13', end: '2026-07-10', est: 108, act: 72, priority: 'high' },
+  { id: 't5', proj: 'p1', phase: 'ph3', title: '能耗监控报表后端开发', domain: 'BACKEND', assignee: '赵阳', status: '进行中', progress: 35, start: '2026-05-25', end: '2026-07-28', est: 64, act: 22, priority: 'mid' },
+  { id: 't6', proj: 'p1', phase: 'ph3', title: '前后端全链路联调（双端共管）', domain: 'INTEGRATION', assignee: '陈明', status: '进行中', progress: 20, start: '2026-06-15', end: '2026-08-30', est: 56, act: 12, priority: 'high' },
+  { id: 't7', proj: 'p1', phase: 'ph4', title: '中期验收 Docker 部署与演示', domain: 'BACKEND', assignee: '赵阳', status: '待开始', progress: 0, start: '2026-09-01', end: '2026-09-28', est: 32, act: 0, priority: 'high' },
+  { id: 't8', proj: 'p1', phase: 'ph5', title: '终验归档与工时复盘报告', domain: 'GENERAL', assignee: '陈明', status: '待开始', progress: 0, start: '2026-10-08', end: '2026-11-28', est: 28, act: 0, priority: 'low' },
+  { id: 't9', proj: 'p2', phase: 'm1', title: '历史流程调研与接口评审', domain: 'PRODUCT', assignee: '林晓', status: '已完成', progress: 100, start: '2026-04-02', end: '2026-04-26', est: 24, act: 22, priority: 'mid' },
+  { id: 't10', proj: 'p2', phase: 'm2', title: '核心数据清洗后端开发（并行）', domain: 'BACKEND', assignee: '周浩', status: '进行中', progress: 60, start: '2026-04-28', end: '2026-07-08', est: 56, act: 34, priority: 'high' },
+  { id: 't11', proj: 'p2', phase: 'm2', title: '新版控制台前端开发（同步并行）', domain: 'FRONTEND', assignee: '陈明', status: '进行中', progress: 40, start: '2026-04-28', end: '2026-07-12', est: 52, act: 20, priority: 'mid' },
+  { id: 't12', proj: 'p2', phase: 'm3', title: '灰度联调与全员上线验证', domain: 'INTEGRATION', assignee: '陈明', status: '待开始', progress: 0, start: '2026-07-05', end: '2026-08-22', est: 24, act: 0, priority: 'high' }
+];
+
+function isPM() { return activeRoles.has('PM'); }
+function canManageDomain(d) {
+  if (isPM()) return true;
+  if (d === 'INTEGRATION') return activeRoles.has('FRONTEND') || activeRoles.has('BACKEND');
+  return activeRoles.has(d);
+}
+function canExec(t) { return canManageDomain(t.domain) || t.assignee === ME; }
+function parseD(s) { const [y,m,d] = s.split('-').map(Number); return new Date(y,m-1,d); }
+function fmtD(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function diffD(a, b) { return Math.round((parseD(b)-parseD(a))/86400000); }
+function isOver(t) { return t.status !== '已完成' && t.end < TODAY; }
+
+function showToast(msg) {
+  const el = document.getElementById('mToast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(window._mt); window._mt = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function renderRolePills() {
+  document.getElementById('mRolePills').innerHTML = ROLES.map(r => `
+    <span class="role-pill ${activeRoles.has(r.id)?'active':''}" onclick="toggleRole('${r.id}')">${activeRoles.has(r.id)?'✓ ':''}${r.label}</span>
+  `).join('');
+}
+function toggleRole(id) {
+  if (activeRoles.has(id)) { if (activeRoles.size === 1) return showToast('至少保留1个角色'); activeRoles.delete(id); }
+  else activeRoles.add(id);
+  renderAll();
+}
+function switchTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.m-nav-item').forEach(el => el.classList.toggle('active', el.dataset.tab === tab));
+  renderAll();
+}
+
+function renderAppBar() {
+  const titles = { today: '今天 (6/18)', projects: '项目与阶段', gantt: '项目甘特图', profile: '我的工作台' };
+  const showProj = activeTab === 'projects' || activeTab === 'gantt';
+  document.getElementById('mAppBar').innerHTML = `
+    <div class="m-appbar-top">
+      <div class="m-title">${titles[activeTab]}</div>
+      <span class="m-sub-pill">${ROLES.filter(r=>activeRoles.has(r.id)).map(r=>r.label).join('+')}</span>
+    </div>
+    ${showProj ? `<div class="m-proj-tabs">
+      <button class="m-chip ${activeProjId==='p1'?'active':''}" onclick="activeProjId='p1';renderAll()">智慧园区 (11个月·合同)</button>
+      <button class="m-chip ${activeProjId==='p2'?'active':''}" onclick="activeProjId='p2';renderAll()">效率工具 (5个月·非合同)</button>
+    </div>` : ''}
+  `;
+}
+
+/* NEW: Mobile Project Total + My Hours + Role/Person Breakdown Card */
+function renderMobileHoursCard(projId) {
+  const list = tasks.filter(t => t.proj === projId);
+  const totEst = list.reduce((s,t)=>s+t.est,0), totAct = list.reduce((s,t)=>s+t.act,0);
+  const mine = list.filter(t => t.assignee === ME);
+  const myEst = mine.reduce((s,t)=>s+t.est,0), myAct = mine.reduce((s,t)=>s+t.act,0);
+
+  const byPerson = {}, byDomain = {};
+  list.forEach(t => {
+    byPerson[t.assignee] = byPerson[t.assignee] || { est: 0, act: 0, doms: new Set() };
+    byPerson[t.assignee].est += t.est; byPerson[t.assignee].act += t.act; byPerson[t.assignee].doms.add(DOM[t.domain]);
+    byDomain[t.domain] = byDomain[t.domain] || { est: 0, act: 0 };
+    byDomain[t.domain].est += t.est; byDomain[t.domain].act += t.act;
+  });
+
+  const rowsHtml = hoursDim === 'person'
+    ? Object.entries(byPerson).map(([name, v]) => `
+        <div class="mh-row tnum ${name===ME?'is-me':''}">
+          <span><b>${name}${name===ME?'（我）':''}</b> <span style="font-size:10.5px;color:#444746;">[${[...v.doms].join('/')}]</span></span>
+          <span>估 ${v.est}h / 实 <b class="${v.act>v.est?'over-txt':''}">${v.act}h</b></span>
+        </div>`).join('')
+    : Object.entries(byDomain).map(([dom, v]) => `
+        <div class="mh-row tnum">
+          <span class="dom-badge dom-${dom}">${DOM[dom]}</span>
+          <span>估 ${v.est}h / 实 <b class="${v.act>v.est?'over-txt':''}">${v.act}h</b></span>
+        </div>`).join('');
+
+  return `
+    <div class="m-hours-card tnum">
+      <div class="mh-top-grid">
+        <div class="mh-stat">
+          <div class="mh-lbl">项目总用时</div>
+          <div class="mh-num">估 ${totEst}h / 实 <span class="${totAct>totEst?'over-txt':''}">${totAct}h</span></div>
+          <div class="mh-sub">共 ${list.length} 项任务</div>
+        </div>
+        <div class="mh-stat mine">
+          <div class="mh-lbl">我在这个项目（${ME}）</div>
+          <div class="mh-num" style="color:#0b57d0;">估 ${myEst}h / 实 ${myAct}h</div>
+          <div class="mh-sub">${mine.length} 项 · 占总估时 ${totEst?Math.round(myEst/totEst*100):0}%</div>
+        </div>
+      </div>
+      <div class="mh-toggle-row" onclick="hoursExpanded=!hoursExpanded;renderContent()">
+        <span>各分工人员 / 职能工时明细</span>
+        <span>${hoursExpanded ? '收起 ▲' : '展开 ▼'}</span>
+      </div>
+      ${hoursExpanded ? `
+        <div style="display:flex;gap:6px;margin-top:7px;">
+          <button class="m-chip ${hoursDim==='person'?'active':''}" style="padding:2px 9px;font-size:11px;" onclick="hoursDim='person';renderContent()">按分工人员</button>
+          <button class="m-chip ${hoursDim==='domain'?'active':''}" style="padding:2px 9px;font-size:11px;" onclick="hoursDim='domain';renderContent()">按职能领域</button>
+        </div>
+        <div class="mh-list">${rowsHtml}</div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderTaskCard(t) {
+  const done = t.status === '已完成', over = isOver(t), allow = canExec(t);
+  return `<div class="m-card" onclick="openTaskSheet('${t.id}')">
+    <div class="m-task-top">
+      <div class="m-chk ${done?'done':''} ${t.priority==='high'?'high':''} ${!allow?'disabled':''}" onclick="event.stopPropagation();toggleDone('${t.id}')">${done?'✓':''}</div>
+      <div class="m-task-title ${done?'done':''}">${t.title}</div>
+    </div>
+    <div class="m-task-meta tnum">
+      <span class="dom-badge dom-${t.domain}">${DOM[t.domain]}</span>
+      <span>${t.assignee}</span>
+      <span>估${t.est}h/实<b class="${t.act>t.est?'over-txt':''}">${t.act}h</b></span>
+      <span>${t.start.slice(5)}~${t.end.slice(5)}</span>
+      ${over?`<span class="overdue-pill">逾期${diffD(t.end,TODAY)}天</span>`:''}
+    </div>
+    <div class="prog-bar"><div class="prog-fill" style="width:${t.progress}%;background:${done?'#1e8e3e':(over?'#d93025':'#1a73e8')}"></div></div>
+  </div>`;
+}
+
+/* Mobile Long-Span Vertical Roadmap View */
+function renderMobileTimelineRoadmap(p, pTasks) {
+  const totSpan = Math.max(1, diffD(p.start, p.end) + 1);
+  const todayPct = Math.max(0, Math.min(100, diffD(p.start, TODAY) / totSpan * 100));
+
+  if (p.type === 'CONTRACT') {
+    return `
+      <div style="font-size:11.5px;color:var(--md-on-surface-variant);margin:0 2px 8px;display:flex;justify-content:space-between;" class="tnum">
+        <span>全周期：${p.start} ~ ${p.end}（${totSpan}天）</span>
+        <span style="color:var(--md-error);font-weight:600;">红线=今日 6/18</span>
+      </div>
+      ${p.phases.map(ph => {
+        const list = pTasks.filter(t => t.phase === ph.id);
+        const leftPct = Math.max(0, diffD(p.start, ph.start) / totSpan * 100);
+        const wPct = Math.max(4, (diffD(ph.start, ph.end) + 1) / totSpan * 100);
+        const avg = list.length ? Math.round(list.reduce((s,t)=>s+t.progress,0)/list.length) : (ph.status==='已完成'?100:0);
+        const pEst = list.reduce((s,t)=>s+t.est,0), pAct = list.reduce((s,t)=>s+t.act,0);
+        const open = expandedTlPhases.has(ph.id);
+        return `<div class="tl-phase">
+          <div class="tl-phase-hd" onclick="toggleTlPhase('${ph.id}')">
+            <div class="tl-hd-top">
+              <div style="display:flex;align-items:center;font-weight:700;font-size:13.5px;">
+                <span class="tl-step">${ph.step}</span>${ph.name}
+              </div>
+              <span class="tnum" style="font-size:11.5px;color:var(--md-primary);font-weight:700;">${avg}% ${open?'▲':'▼'}</span>
+            </div>
+            <div class="tnum" style="display:flex;justify-content:space-between;font-size:11px;color:var(--md-on-surface-variant);">
+              <span>${ph.start.slice(2)} ~ ${ph.end.slice(2)}</span>
+              <span>${list.length}项 · 估${pEst}h / 实${pAct}h</span>
+            </div>
+            <div class="tl-span-track">
+              <div class="tl-span-seg" style="left:${leftPct}%;width:${wPct}%;"><div class="tl-span-prog" style="width:${avg}%"></div></div>
+              <div class="tl-today-dot" style="left:${todayPct}%;"></div>
+            </div>
+          </div>
+          ${open ? `<div class="tl-tasks">
+            ${list.map(t => {
+              const tl = Math.max(0, diffD(p.start, t.start) / totSpan * 100);
+              const tw = Math.max(4, (diffD(t.start, t.end) + 1) / totSpan * 100);
+              const col = t.status==='已完成'?'#1e8e3e':(isOver(t)?'#d93025':'#1a73e8');
+              return `<div class="tl-task-mini" onclick="openTaskSheet('${t.id}')">
+                <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+                  <span style="font-weight:600;font-size:12.5px;">${t.title}</span>
+                  <span class="dom-badge dom-${t.domain}">${DOM[t.domain]}</span>
+                </div>
+                <div class="tnum" style="display:flex;justify-content:space-between;font-size:11px;color:#444746;margin:4px 0 5px;">
+                  <span>${t.assignee} · ${t.start.slice(5)}~${t.end.slice(5)}</span>
+                  <span>估${t.est}h/实<b class="${t.act>t.est?'over-txt':''}">${t.act}h</b></span>
+                </div>
+                <div class="tl-span-track" style="height:6px;">
+                  <div style="position:absolute;left:${tl}%;width:${tw}%;top:0;bottom:0;background:${col};border-radius:99px;"></div>
+                  <div class="tl-today-dot" style="left:${todayPct}%;"></div>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>` : ''}
+        </div>`;
+      }).join('')}
+    `;
+  } else {
+    return p.milestones.map(m => {
+      const list = pTasks.filter(t => t.phase === m.id);
+      return `<div class="tl-phase">
+        <div class="tl-phase-hd">
+          <div class="tl-hd-top"><b style="color:#6a1b9a;">◆ ${m.name}</b><span class="tnum" style="font-size:11.5px;">目标 ${m.date}</span></div>
+        </div>
+        <div class="tl-tasks">${list.map(renderTaskCard).join('')}</div>
+      </div>`;
+    }).join('');
+  }
+}
+
+/* Mobile Compact Horizontal Axis Gantt */
+function renderMobileAxisGantt(p, pTasks) {
+  const sD = parseD(p.start), eD = parseD(p.end);
+  const padS = new Date(sD.getFullYear(), sD.getMonth(), 1);
+  const padE = new Date(eD.getFullYear(), eD.getMonth() + 1, 0);
+  const origin = fmtD(padS);
+  const totalDays = diffD(origin, fmtD(padE)) + 1;
+
+  const availW = hideLeftAxis ? 344 : 232;
+  const px = axisZoom === 'week' ? 8 : (axisZoom === 'month' ? 2.6 : (axisZoom === 'quarter' ? 1.45 : Math.max(0.95, availW / totalDays)));
+  const totalW = Math.ceil(totalDays * px);
+  const todayX = (diffD(origin, TODAY) + 0.5) * px;
+
+  const topCells = [], botCells = [];
+  const years = {};
+  let cur = new Date(padS);
+  while (cur <= padE) {
+    const y = cur.getFullYear(), m = cur.getMonth();
+    const ms = new Date(y, m, 1), me = new Date(y, m + 1, 0);
+    const x = diffD(origin, fmtD(ms)) * px;
+    const w = (diffD(fmtD(ms), fmtD(me)) + 1) * px;
+    botCells.push({ x, w, text: `${m+1}月`, cur: TODAY.slice(0,7) === `${y}-${String(m+1).padStart(2,'0')}` });
+    const tk = axisZoom === 'quarter' ? `Q${Math.floor(m/3)+1}` : `${y}年`;
+    if (!years[tk]) years[tk] = { x, w: 0, text: tk };
+    years[tk].w += w;
+    cur = new Date(y, m + 1, 1);
+  }
+  Object.values(years).forEach(c => topCells.push(c));
+
+  const rows = [];
+  if (p.type === 'CONTRACT') {
+    p.phases.forEach(ph => {
+      rows.push({ kind: 'phase', data: ph });
+      pTasks.filter(t => t.phase === ph.id).forEach(t => rows.push({ kind: 'task', data: t }));
+    });
+  } else {
+    p.milestones.forEach(m => {
+      rows.push({ kind: 'ms', data: m });
+      pTasks.filter(t => t.phase === m.id).forEach(t => rows.push({ kind: 'task', data: t }));
+    });
+  }
+
+  return `
+    <div class="mg-wrap">
+      <div class="mg-toolbar">
+        <div style="display:flex;gap:4px;">
+          <button class="m-chip ${axisZoom==='week'?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="axisZoom='week';renderContent()">周</button>
+          <button class="m-chip ${axisZoom==='month'?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="axisZoom='month';renderContent()">月</button>
+          <button class="m-chip ${axisZoom==='quarter'?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="axisZoom='quarter';renderContent()">季</button>
+          <button class="m-chip ${axisZoom==='fit'?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="axisZoom='fit';renderContent()">全览</button>
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button class="m-chip ${hideLeftAxis?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="hideLeftAxis=!hideLeftAxis;renderContent()">${hideLeftAxis?'显示左列':'宽屏轴'}</button>
+        </div>
+      </div>
+      <div class="mg-scroll">
+        <div class="mg-left ${hideLeftAxis?'hidden':''}">
+          <div class="mg-left-hd">阶段 / 任务</div>
+          ${rows.map(r => r.kind === 'task'
+            ? `<div class="mg-row-label" onclick="openTaskSheet('${r.data.id}')">${r.data.title}</div>`
+            : `<div class="mg-row-label phase">${r.kind==='ms'?'◆':`${r.data.step}.`}${r.data.name}</div>`
+          ).join('')}
+        </div>
+        <div class="mg-grid" style="min-width:${totalW}px;">
+          <div class="mg-tier-top">${topCells.map(c=>`<div class="mg-hcell" style="left:${c.x}px;width:${c.w}px;font-weight:700;">${c.text}</div>`).join('')}</div>
+          <div class="mg-tier-bot">${botCells.map(c=>`<div class="mg-hcell tnum ${c.cur?'cur':''}" style="left:${c.x}px;width:${c.w}px;">${c.text}</div>`).join('')}</div>
+          <div style="position:relative;">
+            <div class="mg-today-pin" style="left:${todayX}px;"></div>
+            ${rows.map(r => {
+              if (r.kind === 'phase') {
+                const l = diffD(origin, r.data.start)*px, w = Math.max(8, (diffD(r.data.start, r.data.end)+1)*px);
+                return `<div class="mg-line-row phase"><div class="mg-phase-bar" style="left:${l}px;width:${w}px;">${w>52?r.data.name:''}</div></div>`;
+              }
+              if (r.kind === 'ms') {
+                const l = (diffD(origin, r.data.date)+0.5)*px - 6;
+                return `<div class="mg-line-row phase"><div class="mg-milestone" style="left:${l}px;"></div><span class="mg-ext" style="left:${l+17}px;color:#6a1b9a;">${r.data.name}</span></div>`;
+              }
+              const t = r.data;
+              const l = diffD(origin, t.start)*px, w = Math.max(8, (diffD(t.start, t.end)+1)*px);
+              const cls = t.status==='已完成'?'done':(isOver(t)?'overdue':'');
+              const short = w < 66;
+              return `<div class="mg-line-row">
+                <div class="mg-task-bar ${cls}" style="left:${l}px;width:${w}px;" onclick="openTaskSheet('${t.id}')">${!short?`${t.assignee}·${t.est}h`:''}</div>
+                ${short?`<span class="mg-ext" style="left:${l+w+4}px;" onclick="openTaskSheet('${t.id}')">${t.assignee}·${t.est}h</span>`:''}
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function toggleTlPhase(id) {
+  if (expandedTlPhases.has(id)) expandedTlPhases.delete(id); else expandedTlPhases.add(id);
+  renderContent();
+}
+
+function renderContent() {
+  const wrap = document.getElementById('mContent');
+  document.getElementById('mFab').style.display = activeTab === 'profile' ? 'none' : 'grid';
+
+  if (activeTab === 'today') {
+    const mine = tasks.filter(t => t.assignee === ME && t.status !== '已完成');
+    const others = tasks.filter(t => t.assignee !== ME && (isOver(t) || t.status === '进行中'));
+    wrap.innerHTML = `
+      <div class="section-hd"><span>我负责的待办 (${mine.length})</span><span style="color:var(--md-primary);">可更新进度/耗时</span></div>
+      ${mine.map(renderTaskCard).join('')}
+      <div class="section-hd"><span>团队进行中 / 逾期预警 (${others.length})</span><span>全员可见</span></div>
+      ${others.map(renderTaskCard).join('')}
+    `;
+  } else if (activeTab === 'projects') {
+    const p = projects[activeProjId];
+    const pTasks = tasks.filter(t => t.proj === activeProjId);
+    wrap.innerHTML = renderMobileHoursCard(activeProjId) + (p.type === 'CONTRACT'
+      ? p.phases.map(ph => {
+          const list = pTasks.filter(t => t.phase === ph.id);
+          return `<div class="section-hd"><span>${ph.step}. ${ph.name}</span><span class="tnum">${ph.start.slice(5)}~${ph.end.slice(5)}</span></div>${list.map(renderTaskCard).join('') || '<div style="font-size:11.5px;color:#747775;padding:2px 4px 8px;">暂无任务</div>'}`;
+        }).join('')
+      : `<div class="section-hd"><span>◆ 里程碑与任务</span></div>${pTasks.map(renderTaskCard).join('')}`);
+  } else if (activeTab === 'gantt') {
+    const p = projects[activeProjId];
+    const pTasks = tasks.filter(t => t.proj === activeProjId);
+    wrap.innerHTML = `
+      ${renderMobileHoursCard(activeProjId)}
+      <div class="m-seg">
+        <button class="m-seg-btn ${ganttMode==='timeline'?'active':''}" onclick="ganttMode='timeline';renderContent()">竖向路线图 (长周期推荐)</button>
+        <button class="m-seg-btn ${ganttMode==='axis'?'active':''}" onclick="ganttMode='axis';renderContent()">横向甘特轴 (月/季/全览)</button>
+      </div>
+      ${ganttMode === 'timeline' ? renderMobileTimelineRoadmap(p, pTasks) : renderMobileAxisGantt(p, pTasks)}
+    `;
+  } else {
+    const myTasks = tasks.filter(t => t.assignee === ME);
+    const est = myTasks.reduce((s,t)=>s+t.est,0), act = myTasks.reduce((s,t)=>s+t.act,0);
+    wrap.innerHTML = `
+      <div class="m-card" style="display:flex;align-items:center;gap:12px;">
+        <div style="width:44px;height:44px;border-radius:50%;background:var(--md-primary-container);color:var(--md-on-primary-container);display:grid;place-items:center;font-weight:700;font-size:17px;">陈</div>
+        <div><div style="font-weight:700;font-size:15.5px;">陈明</div><div style="font-size:11.5px;color:#444746;">角色：${ROLES.filter(r=>activeRoles.has(r.id)).map(r=>r.label).join(' + ')}</div></div>
+      </div>
+      <div class="m-card tnum">
+        <div style="font-weight:700;margin-bottom:8px;">我在全部项目的累计工时</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;gap:8px;">
+          <div style="background:var(--md-surface-low);padding:9px;border-radius:10px;"><div style="font-size:17px;font-weight:700;">${myTasks.length}</div><div style="font-size:10.5px;">负责任务</div></div>
+          <div style="background:var(--md-surface-low);padding:9px;border-radius:10px;"><div style="font-size:17px;font-weight:700;color:var(--md-primary);">${est}h</div><div style="font-size:10.5px;">总预计</div></div>
+          <div style="background:var(--md-surface-low);padding:9px;border-radius:10px;"><div style="font-size:17px;font-weight:700;color:var(--md-success);">${act}h</div><div style="font-size:10.5px;">总实际</div></div>
+        </div>
+      </div>
+      <div class="m-card" onclick="showToast('个人收集箱：2 条私人待办')"><div style="display:flex;justify-content:space-between;"><span>📥 个人收集箱（仅自己可见）</span><span class="m-sub-pill">2 条</span></div></div>
+      <div class="m-card" onclick="showToast('管理员在此审核待通过注册账号')"><div style="display:flex;justify-content:space-between;"><span>🛡 新用户注册审核</span><span class="overdue-pill">2 待审</span></div></div>
+    `;
+  }
+}
+
+function toggleDone(id) {
+  const t = tasks.find(x => x.id === id);
+  if (!canExec(t)) return showToast('权限不足：仅负责人或执行人可勾选');
+  t.status = t.status === '已完成' ? '进行中' : '已完成';
+  t.progress = t.status === '已完成' ? 100 : 50;
+  renderContent();
+}
+
+function openTaskSheet(id) {
+  const t = tasks.find(x => x.id === id);
+  const full = canManageDomain(t.domain), exec = canExec(t), diff = t.act - t.est;
+  document.getElementById('sheetBody').innerHTML = `
+    <div class="sheet-handle"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <span class="dom-badge dom-${t.domain}">${DOM[t.domain]}</span>
+      <span style="font-size:11px;font-weight:600;color:${full?'var(--md-success)':(exec?'#b06000':'#747775')};">
+        ${full?'✓ 完整编辑权限':(exec?'⚡ 执行人可改进度/耗时':'👁 只读查看')}
+      </span>
+    </div>
+    <h3 style="font-size:15.5px;margin-bottom:10px;">${t.title}</h3>
+    <div class="field-row">
+      <div class="m-field"><label>状态</label><select ${exec?'':'disabled'} onchange="upd('${t.id}','status',this.value)">${['待开始','进行中','已完成','已阻塞'].map(s=>`<option ${t.status===s?'selected':''}>${s}</option>`).join('')}</select></div>
+      <div class="m-field"><label>执行人</label><input value="${t.assignee}" disabled /></div>
+    </div>
+    <div class="field-row">
+      <div class="m-field"><label>开始日期</label><input type="date" value="${t.start}" ${full?'':'disabled'} onchange="upd('${t.id}','start',this.value)"></div>
+      <div class="m-field"><label>截止日期</label><input type="date" value="${t.end}" ${full?'':'disabled'} onchange="upd('${t.id}','end',this.value)"></div>
+    </div>
+    <div style="background:var(--md-surface-low);padding:11px;border-radius:12px;margin-bottom:11px;">
+      <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:600;margin-bottom:7px;">
+        <span>任务估时（改完顶部总/个人工时实时刷新）</span>
+        <span class="tnum" style="color:${diff>0?'var(--md-error)':'var(--md-success)'};">${diff>=0?'+':''}${diff}h</span>
+      </div>
+      <div class="field-row" style="margin-bottom:7px;">
+        <div class="m-field"><label>预计 (h)</label><input type="number" value="${t.est}" ${full?'':'disabled'} onchange="upd('${t.id}','est',Number(this.value))"></div>
+        <div class="m-field"><label>实际 (h)</label><input type="number" value="${t.act}" ${exec?'':'disabled'} onchange="upd('${t.id}','act',Number(this.value))"></div>
+      </div>
+      <div class="m-field"><label style="display:flex;justify-content:space-between;"><span>进度</span><b class="tnum">${t.progress}%</b></label>
+        <input type="range" min="0" max="100" step="5" value="${t.progress}" ${exec?'':'disabled'} oninput="upd('${t.id}','progress',Number(this.value))"></div>
+    </div>
+    <button class="m-btn" style="width:100%;" onclick="closeSheet()">完成</button>
+  `;
+  document.getElementById('sheetBackdrop').classList.add('open');
+}
+
+function openQuickAdd() {
+  const doms = isPM()
+    ? ['PRODUCT','UI','FRONTEND','BACKEND','INTEGRATION','GENERAL']
+    : [...['PRODUCT','UI','FRONTEND','BACKEND'].filter(d => activeRoles.has(d)), ...((activeRoles.has('FRONTEND')||activeRoles.has('BACKEND')) ? ['INTEGRATION'] : [])];
+  document.getElementById('sheetBody').innerHTML = `
+    <div class="sheet-handle"></div>
+    <h3 style="font-size:15.5px;margin-bottom:10px;">${doms.length ? '新建项目任务' : '添加到个人收集箱'}</h3>
+    <div class="m-field" style="margin-bottom:9px;"><label>标题</label><input id="qaTitle" placeholder="输入任务内容..." /></div>
+    ${doms.length ? `<div class="field-row"><div class="m-field"><label>领域</label><select id="qaDom">${doms.map(d=>`<option value="${d}">${DOM[d]}</option>`).join('')}</select></div><div class="m-field"><label>预计工时(h)</label><input id="qaEst" type="number" value="16"></div></div>` : ''}
+    <button class="m-btn" style="width:100%;" onclick="confirmQuickAdd(${doms.length>0})">确认添加</button>
+  `;
+  document.getElementById('sheetBackdrop').classList.add('open');
+}
+function confirmQuickAdd(isProj) {
+  const title = document.getElementById('qaTitle').value.trim(); if (!title) return showToast('请输入标题');
+  if (isProj) {
+    tasks.push({ id: 't'+(tasks.length+1), proj: activeProjId, phase: activeProjId==='p1'?'ph3':'m2', title, domain: document.getElementById('qaDom').value, assignee: ME, status: '待开始', progress: 0, start: TODAY, end: '2026-07-20', est: Number(document.getElementById('qaEst').value)||8, act: 0, priority: 'mid' });
+    showToast('已新建任务并更新工时');
+  } else showToast('已保存到个人收集箱');
+  closeSheet(); renderAll();
+}
+function upd(id, k, v) { const t = tasks.find(x=>x.id===id); t[k]=v; if(k==='status'&&v==='已完成')t.progress=100; openTaskSheet(id); renderContent(); }
+function closeSheet() { document.getElementById('sheetBackdrop').classList.remove('open'); }
+
+function renderAll() { renderRolePills(); renderAppBar(); renderContent(); }
+renderAll();
+</script>
+</body>
+</html>
