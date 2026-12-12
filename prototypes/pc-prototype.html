@@ -665,6 +665,7 @@
           <span class="m3-chip" style="background:var(--md-surface-low);color:var(--md-on-surface-variant);" id="wsSpanChip">2026-01-05 ~ 2026-11-30（330天）</span>
         </div>
         <div class="segmented" id="viewSwitcher">
+          <button class="seg-btn" data-view="reqs" onclick="switchView('reqs')">需求池</button>
           <button class="seg-btn" data-view="list" onclick="switchView('list')">任务清单</button>
           <button class="seg-btn active" data-view="gantt" onclick="switchView('gantt')">项目甘特图</button>
           <button class="seg-btn" data-view="stats" onclick="switchView('stats')">工时统计</button>
@@ -726,6 +727,7 @@
     <div class="field-grid">
       <div class="field"><label>所属领域</label><select id="ntDomain"></select></div>
       <div class="field"><label>所属阶段 / 节点</label><select id="ntPhase"></select></div>
+      <div class="field" style="grid-column:span 2;"><label>关联项目需求（可选，对应 PM/产品经理提出的需求）</label><select id="ntReq"></select></div>
       <div class="field"><label>计划开始</label><input type="date" id="ntStart" value="2026-06-20"></div>
       <div class="field"><label>计划截止</label><input type="date" id="ntEnd" value="2026-07-15"></div>
       <div class="field"><label>预计工时 (h)</label><input type="number" id="ntEst" value="24" min="1"></div>
@@ -736,6 +738,23 @@
     <div class="modal-actions">
       <button class="btn btn-outlined" onclick="closeModal('newTaskModal')">取消</button>
       <button class="btn btn-filled" onclick="createTask()">确认创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- New Requirement Modal -->
+<div class="modal-backdrop" id="newReqModal">
+  <div class="modal-card">
+    <div class="modal-title">提出新需求（项目经理 / 产品经理）</div>
+    <div class="field" style="margin-bottom:9px;"><label>需求名称</label><input id="nrTitle" placeholder="例如：园区车牌识别自动抬杆与计费联动" /></div>
+    <div class="field" style="margin-bottom:9px;"><label>需求描述与验收标准</label><input id="nrDesc" placeholder="简述核心业务目标、原型链接或验收口径..." /></div>
+    <div class="field-grid">
+      <div class="field"><label>优先级</label><select id="nrPrio"><option value="高">高</option><option value="中">中</option><option value="低">低</option></select></div>
+      <div class="field"><label>期望交付日期</label><input type="date" id="nrTarget" value="2026-08-30" /></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-outlined" onclick="closeModal('newReqModal')">取消</button>
+      <button class="btn btn-filled" onclick="createRequirement()">发布需求</button>
     </div>
   </div>
 </div>
@@ -820,10 +839,18 @@ const projects = {
   }
 };
 
+let requirements = [
+  { id: 'r1', projectId: 'proj-1', code: 'REQ-01', title: '访客预约通行与物联网闸机联动', desc: '支持小程序访客预约、物业审批、下发人脸/二维码至园区闸机硬件并回传通行日志。', proposer: '林晓 (产品经理)', priority: '高', status: '研发联调中', target: '2026-07-30' },
+  { id: 'r2', projectId: 'proj-1', code: 'REQ-02', title: '统一多角色工作台与长周期甘特排期', desc: '实现滴答清单体验 + 半年以上长跨度甘特图 + 分工人员工时与偏差实时透视。', proposer: '陈明 (项目经理)', priority: '高', status: '研发联调中', target: '2026-08-20' },
+  { id: 'r3', projectId: 'proj-1', code: 'REQ-03', title: '园区能耗监控大屏与多维分摊报表', desc: '按楼栋/租户汇总水电冷热能耗，支持导出财务结算 Excel 与异常告警。', proposer: '林晓 (产品经理)', priority: '中', status: '研发中', target: '2026-08-30' },
+  { id: 'r4', projectId: 'proj-2', code: 'REQ-04', title: '历史业务数据无损迁移与新版控制台切换', desc: '保证旧库 100% 校验迁移至 PostgreSQL 并提供一键回滚能力。', proposer: '林晓 (产品经理)', priority: '高', status: '研发中', target: '2026-08-25' }
+];
+let reqFilter = 'ALL';
+
 // Realistic 11-month contract project tasks: 接口评审 → 前后端同步并行开发(SS) → 重叠联调(FF/FS)
 let tasks = [
   {
-    id: 't1', projectId: 'proj-1', phaseId: 'p1', title: '园区业务调研与合同需求清单整理', domain: 'PRODUCT',
+    id: 't1', projectId: 'proj-1', reqId: 'r1', phaseId: 'p1', title: '园区业务调研与合同需求清单整理', domain: 'PRODUCT',
     assignee: '林晓', priority: 'high', status: '已完成', progress: 100,
     start: '2026-01-05', end: '2026-02-12', estHours: 48, actHours: 45, deps: [],
     subtasks: [{ text: '实地调研 3 个园区物业痛点', done: true }, { text: '输出合同范围说明书', done: true }],
@@ -831,7 +858,7 @@ let tasks = [
     logs: [{ time: '02-12', text: '林晓 更新状态为「已完成」，实际耗时 45h' }]
   },
   {
-    id: 't2', projectId: 'proj-1', phaseId: 'p2', title: '全平台信息架构与 Google M3 视觉稿评审', domain: 'UI',
+    id: 't2', projectId: 'proj-1', reqId: 'r2', phaseId: 'p2', title: '全平台信息架构与 Google M3 视觉稿评审', domain: 'UI',
     assignee: '苏晴', priority: 'high', status: '已完成', progress: 100,
     start: '2026-02-16', end: '2026-03-22', estHours: 40, actHours: 46, deps: [{ id: 't1', type: 'FS' }],
     subtasks: [{ text: 'PC 大屏与控制台高保真', done: true }, { text: '移动端 H5 适配规范', done: true }],
@@ -839,7 +866,7 @@ let tasks = [
     logs: [{ time: '03-22', text: '苏晴 登记实际耗时 46h（超支 +6h）' }]
   },
   {
-    id: 't3a', projectId: 'proj-1', phaseId: 'p3', title: '后端接口契约设计与前后端接口评审', domain: 'BACKEND',
+    id: 't3a', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', title: '后端接口契约设计与前后端接口评审', domain: 'BACKEND',
     assignee: '周浩', priority: 'high', status: '已完成', progress: 100,
     start: '2026-03-26', end: '2026-04-12', estHours: 24, actHours: 24, deps: [{ id: 't1', type: 'FS' }, { id: 't2', type: 'FS' }],
     subtasks: [{ text: '输出 OpenAPI / Swagger 接口文档', done: true }, { text: '前后端共同评审通过字段与错误码', done: true }],
@@ -847,7 +874,7 @@ let tasks = [
     logs: [{ time: '04-12', text: '周浩 标记「接口评审」已完成，触发前后端并行开发' }]
   },
   {
-    id: 't3', projectId: 'proj-1', phaseId: 'p3', title: '后端核心业务 & 物联网设备 API 开发（并行）', domain: 'BACKEND',
+    id: 't3', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', title: '后端核心业务 & 物联网设备 API 开发（并行）', domain: 'BACKEND',
     assignee: '周浩', priority: 'high', status: '进行中', progress: 80,
     start: '2026-04-13', end: '2026-06-12', estHours: 80, actHours: 88, deps: [{ id: 't3a', type: 'FS' }],
     subtasks: [{ text: 'PostgreSQL 表结构与 Prisma 迁移', done: true }, { text: '多角色 RBAC 权限守卫', done: true }, { text: '闸机协议压测', done: false }],
@@ -855,7 +882,7 @@ let tasks = [
     logs: [{ time: '06-15', text: '周浩 更新实际耗时 88h（已逾期）' }]
   },
   {
-    id: 't4', projectId: 'proj-1', phaseId: 'p3', title: '前端工作台 + 长周期甘特开发（与后端同步并行）', domain: 'FRONTEND',
+    id: 't4', projectId: 'proj-1', reqId: 'r2', phaseId: 'p3', title: '前端工作台 + 长周期甘特开发（与后端同步并行）', domain: 'FRONTEND',
     assignee: '陈明', priority: 'high', status: '进行中', progress: 70,
     start: '2026-04-13', end: '2026-07-10', estHours: 108, actHours: 72, deps: [{ id: 't3a', type: 'FS' }, { id: 't3', type: 'SS' }],
     subtasks: [{ text: '按评审文档 Mock 数据先行开发页面', done: true }, { text: '月/季/全览长跨度甘特引擎', done: true }, { text: '移动端双模式适配', done: false }],
@@ -863,14 +890,14 @@ let tasks = [
     logs: [{ time: '06-18', text: '陈明 更新进度 55% → 70%，实际耗时 72h' }]
   },
   {
-    id: 't5', projectId: 'proj-1', phaseId: 'p3', title: '能耗报表后端服务开发（二期并行）', domain: 'BACKEND',
+    id: 't5', projectId: 'proj-1', reqId: 'r3', phaseId: 'p3', title: '能耗报表后端服务开发（二期并行）', domain: 'BACKEND',
     assignee: '赵阳', priority: 'mid', status: '进行中', progress: 35,
     start: '2026-05-25', end: '2026-07-28', estHours: 64, actHours: 22, deps: [{ id: 't3a', type: 'FS' }],
     subtasks: [{ text: '时序数据汇总查询优化', done: true }, { text: 'Excel/PDF 报表导出接口', done: false }],
     comments: [], logs: []
   },
   {
-    id: 't6', projectId: 'proj-1', phaseId: 'p3', title: '前后端全链路联调与集成测试（双端共管）', domain: 'INTEGRATION',
+    id: 't6', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', title: '前后端全链路联调与集成测试（双端共管）', domain: 'INTEGRATION',
     assignee: '陈明', priority: 'high', status: '进行中', progress: 20,
     start: '2026-06-15', end: '2026-08-30', estHours: 56, actHours: 12, deps: [{ id: 't3', type: 'FF' }, { id: 't4', type: 'FF' }, { id: 't5', type: 'FF' }],
     subtasks: [{ text: '核心鉴权与任务 CRUD 联调打通', done: true }, { text: '甘特图拖拽 + 依赖校验联调', done: false }, { text: '全量边界压测与 Bug 清零', done: false }],
@@ -893,19 +920,19 @@ let tasks = [
   },
   // Non-contract project (5 months)
   {
-    id: 't9', projectId: 'proj-2', phaseId: 'm1', title: '历史流程痛点调研与接口评审', domain: 'PRODUCT',
+    id: 't9', projectId: 'proj-2', reqId: 'r4', phaseId: 'm1', title: '历史流程痛点调研与接口评审', domain: 'PRODUCT',
     assignee: '林晓', priority: 'mid', status: '已完成', progress: 100,
     start: '2026-04-02', end: '2026-04-26', estHours: 24, actHours: 22, deps: [],
     subtasks: [{ text: '输出重构范围与接口清单', done: true }], comments: [], logs: []
   },
   {
-    id: 't10', projectId: 'proj-2', phaseId: 'm2', title: '核心数据迁移后端开发（并行）', domain: 'BACKEND',
+    id: 't10', projectId: 'proj-2', reqId: 'r4', phaseId: 'm2', title: '核心数据迁移后端开发（并行）', domain: 'BACKEND',
     assignee: '周浩', priority: 'high', status: '进行中', progress: 60,
     start: '2026-04-28', end: '2026-07-08', estHours: 56, actHours: 34, deps: [{ id: 't9', type: 'FS' }],
     subtasks: [{ text: '编写 Prisma 增量迁移脚本', done: true }, { text: '灰度库完整性校验', done: false }], comments: [], logs: []
   },
   {
-    id: 't11', projectId: 'proj-2', phaseId: 'm2', title: '新版控制台前端开发（同步并行）', domain: 'FRONTEND',
+    id: 't11', projectId: 'proj-2', reqId: 'r4', phaseId: 'm2', title: '新版控制台前端开发（同步并行）', domain: 'FRONTEND',
     assignee: '陈明', priority: 'mid', status: '进行中', progress: 40,
     start: '2026-04-28', end: '2026-07-12', estHours: 52, actHours: 20, deps: [{ id: 't9', type: 'FS' }, { id: 't10', type: 'SS' }],
     subtasks: [{ text: '重构任务抽屉与快捷键', done: false }], comments: [], logs: []
@@ -920,6 +947,7 @@ let tasks = [
 
 /* Permissions */
 function isPM() { return activeRoles.has('PM'); }
+function canManageReqs() { return isPM() || activeRoles.has('PRODUCT'); }
 function canEditPhases() { return isPM(); }
 function canManageDomain(d) {
   if (isPM()) return true;
@@ -1006,6 +1034,7 @@ function getScopedTasks() {
   let list = getBaseScopeTasks();
   if (domainFilter !== 'ALL') list = list.filter(t => t.domain === domainFilter);
   if (assigneeFilter !== 'ALL') list = list.filter(t => t.assignee === assigneeFilter);
+  if (reqFilter !== 'ALL') list = list.filter(t => t.reqId === reqFilter);
   return list;
 }
 
@@ -1095,8 +1124,13 @@ function renderHeader() {
   document.querySelectorAll('#domainFilters .filter-chip').forEach(c => c.classList.toggle('active', c.dataset.dom === domainFilter));
 
   const ap = document.getElementById('assigneeFilterPill');
-  ap.innerHTML = assigneeFilter !== 'ALL'
-    ? `<span class="m3-chip chip-contract" style="cursor:pointer;" onclick="toggleAssigneeFilter('${assigneeFilter}')">仅看人员：${assigneeFilter} ✕</span>` : '';
+  const pills = [];
+  if (assigneeFilter !== 'ALL') pills.push(`<span class="m3-chip chip-contract" style="cursor:pointer;" onclick="toggleAssigneeFilter('${assigneeFilter}')">人员：${assigneeFilter} ✕</span>`);
+  if (reqFilter !== 'ALL') {
+    const rq = requirements.find(r => r.id === reqFilter);
+    pills.push(`<span class="m3-chip chip-noncontract" style="cursor:pointer;" onclick="reqFilter='ALL';renderWorkspace()">需求：${rq ? rq.code : reqFilter} ✕</span>`);
+  }
+  ap.innerHTML = pills.join(' ');
 
   if (isProj) {
     const p = projects[activeNav];
@@ -1123,6 +1157,7 @@ function renderTaskRow(t) {
     <div class="task-row ${selectedTaskId===t.id?'selected':''}" onclick="selectTask('${t.id}')">
       <div class="chk p-${t.priority} ${done?'checked':''} ${!canChk?'disabled':''}" onclick="event.stopPropagation();toggleTaskDone('${t.id}')">${done?'✓':''}</div>
       <div class="task-title-cell">
+        ${t.reqId ? (() => { const rq = requirements.find(r=>r.id===t.reqId); return rq ? `<span class="m3-chip chip-noncontract" style="font-size:10px;padding:1px 6px;flex-shrink:0;" title="关联需求：${rq.title}" onclick="event.stopPropagation();reqFilter='${rq.id}';renderWorkspace()">📋 ${rq.code}</span>` : ''; })() : ''}
         <span class="task-title-text ${done?'done':''}">${t.title}</span>
         ${overdue?`<span class="m3-chip chip-overdue" style="font-size:10.5px;padding:1px 6px;">逾期${diffDays(t.end,TODAY)}天</span>`:''}
       </div>
@@ -1602,6 +1637,13 @@ function renderDetailDrawer() {
     <div class="detail-body">
       ${permHtml}
       <div class="field"><label>任务标题</label><input value="${t.title}" ${full?'':'disabled'} onchange="updateTaskField('${t.id}','title',this.value)"/></div>
+      <div class="field">
+        <label>关联业务需求（产品经理 / 项目经理提出）</label>
+        <select ${full?'':'disabled'} onchange="updateTaskField('${t.id}','reqId',this.value)">
+          <option value="">-- 不关联需求（技术/日常任务） --</option>
+          ${requirements.filter(r => r.projectId === t.projectId).map(r => `<option value="${r.id}" ${t.reqId===r.id?'selected':''}>[${r.code}] ${r.title}</option>`).join('')}
+        </select>
+      </div>
       <div class="field-grid">
         <div class="field"><label>状态</label><select ${exec?'':'disabled'} onchange="updateTaskField('${t.id}','status',this.value)">${['待开始','进行中','已完成','已阻塞'].map(s=>`<option ${t.status===s?'selected':''}>${s}</option>`).join('')}</select></div>
         <div class="field"><label>执行人</label><select ${full?'':'disabled'} onchange="updateTaskField('${t.id}','assignee',this.value)">${['陈明','林晓','周浩','苏晴','赵阳'].map(u=>`<option ${t.assignee===u?'selected':''}>${u}</option>`).join('')}</select></div>
@@ -1736,12 +1778,14 @@ function savePhaseEdit() {
   ph.status = document.getElementById('pmStatus').value;
   closeModal('phaseModal'); toast(`已更新「${ph.name}」时间`); renderAll();
 }
-function openNewTaskModal() {
+function openNewTaskModal(presetReqId = '') {
   const doms = getCreatableDomains(); if (!doms.length) return toast('权限不足');
   const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
   const proj = projects[pid];
   document.getElementById('ntDomain').innerHTML = doms.map(d=>`<option value="${d}">${DOMAIN_LABELS[d]}</option>`).join('');
   document.getElementById('ntPhase').innerHTML = (proj.type==='CONTRACT'?proj.phases:proj.milestones).map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
+  const pReqs = requirements.filter(r => r.projectId === pid);
+  document.getElementById('ntReq').innerHTML = `<option value="">-- 不关联需求 --</option>` + pReqs.map(r => `<option value="${r.id}" ${r.id===presetReqId?'selected':''}>[${r.code}] ${r.title}</option>`).join('');
   document.getElementById('ntTitle').value = '';
   document.getElementById('newTaskModal').classList.add('open');
 }
@@ -1750,14 +1794,79 @@ function createTask() {
   const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
   const id = 't' + (tasks.length + 1);
   tasks.push({
-    id, projectId: pid, phaseId: document.getElementById('ntPhase').value, title,
+    id, projectId: pid, reqId: document.getElementById('ntReq').value || '',
+    phaseId: document.getElementById('ntPhase').value, title,
     domain: document.getElementById('ntDomain').value, assignee: document.getElementById('ntAssignee').value,
     priority: 'mid', status: '待开始', progress: 0,
     start: document.getElementById('ntStart').value, end: document.getElementById('ntEnd').value,
     estHours: Number(document.getElementById('ntEst').value) || 8, actHours: 0,
     deps: [], subtasks: [], comments: [], logs: [{ time: '刚刚', text: `${CURRENT_USER} 创建任务` }]
   });
-  selectedTaskId = id; closeModal('newTaskModal'); toast('任务已创建'); renderAll();
+  selectedTaskId = id; closeModal('newTaskModal'); toast('任务已创建并关联需求'); renderAll();
+}
+
+function renderReqsView() {
+  const body = document.getElementById('wsBody');
+  const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
+  const pReqs = requirements.filter(r => r.projectId === pid);
+  const canReq = canManageReqs();
+  const canDecompose = getCreatableDomains().length > 0;
+
+  body.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div>
+        <b style="font-size:15px;">项目需求池 (${pReqs.length})</b>
+        <span style="font-size:12px;color:var(--md-on-surface-variant);margin-left:8px;">由项目经理或产品经理提出，各领域执行任务关联至需求并自动汇总进度与工时</span>
+      </div>
+      <button class="btn btn-filled btn-sm ${canReq?'':'locked'}"
+              onclick="${canReq ? "document.getElementById('newReqModal').classList.add('open')" : "toast('权限不足：仅项目经理或产品经理可提出需求')" }">
+        + 提出新需求
+      </button>
+    </div>
+    ${pReqs.map(rq => {
+      const linked = tasks.filter(t => t.reqId === rq.id);
+      const rEst = linked.reduce((s,t)=>s+t.estHours,0);
+      const rAct = linked.reduce((s,t)=>s+t.actHours,0);
+      const avg = linked.length ? Math.round(linked.reduce((s,t)=>s+t.progress,0)/linked.length) : 0;
+      return `<div class="phase-card">
+        <div class="phase-header" style="align-items:flex-start;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="m3-chip chip-noncontract" style="font-weight:700;">📋 ${rq.code}</span>
+              <span style="font-weight:700;font-size:14.5px;">${rq.title}</span>
+              <span class="m3-chip chip-contract" style="font-size:11px;">${rq.status}</span>
+              <span style="font-size:11.5px;color:var(--md-on-surface-variant);">提出人：${rq.proposer} · 期望交付：${rq.target}</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--md-on-surface-variant);margin-top:5px;">${rq.desc}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;" class="tnum">
+            <span class="m3-chip ${rAct>rEst?'chip-overdue':'chip-ok'}">关联 ${linked.length} 任务 · 总进度 ${avg}% · 估 ${rEst}h / 实 ${rAct}h</span>
+            <button class="btn btn-outlined btn-sm" onclick="reqFilter='${rq.id}';switchView('gantt')">在甘特图看此需求</button>
+            <button class="btn btn-tonal btn-sm ${canDecompose?'':'locked'}" onclick="openNewTaskModal('${rq.id}')">+ 拆解关联任务</button>
+          </div>
+        </div>
+        ${linked.length ? linked.map(renderTaskRow).join('') : '<div style="padding:12px 16px;font-size:12px;color:var(--md-outline);">暂未拆解执行任务，点击右上角「+ 拆解关联任务」创建</div>'}
+      </div>`;
+    }).join('')}
+  `;
+}
+
+function createRequirement() {
+  if (!canManageReqs()) return toast('仅项目经理或产品经理可提出需求');
+  const title = document.getElementById('nrTitle').value.trim();
+  if (!title) return toast('请输入需求名称');
+  const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
+  const code = 'REQ-0' + (requirements.length + 1);
+  requirements.unshift({
+    id: 'r' + (requirements.length + 1), projectId: pid, code, title,
+    desc: document.getElementById('nrDesc').value.trim() || '待补充详细验收标准',
+    proposer: `${CURRENT_USER} (${isPM()?'项目经理':'产品经理'})`,
+    priority: document.getElementById('nrPrio').value, status: '已评审待排期',
+    target: document.getElementById('nrTarget').value
+  });
+  closeModal('newReqModal');
+  toast(`已发布需求 ${code}`);
+  renderAll();
 }
 function openAdminModal() {
   document.getElementById('pendingList').innerHTML = pendingUsers.map(u => `
@@ -1779,7 +1888,8 @@ function exportCSV() {
 
 function renderWorkspace() {
   renderHeader();
-  if (activeView === 'list') renderListView();
+  if (activeView === 'reqs') renderReqsView();
+  else if (activeView === 'list') renderListView();
   else if (activeView === 'gantt') renderGanttView();
   else renderStatsView();
 }

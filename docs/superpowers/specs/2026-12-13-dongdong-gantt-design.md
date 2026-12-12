@@ -19,9 +19,11 @@
 3. **双项目生命周期模型**：
    - **合同项目（`CONTRACT`）**：创建时自动初始化固定 5 大标准阶段——`项目前期准备`、`项目评审`、`项目开发中`、`项目中期验收`、`项目终验`。
    - **非合同项目（`NON_CONTRACT`）**：自定义维护「项目时间节点（里程碑）」与「任务时间节点」。
-4. **研发真实协作流支持**：
-   - 支持 **「后端接口评审 → 前后端同步并行开发（SS）→ 开发尾声重叠进入联调（FF/FS）」**。
-   - 新增 **`联调（INTEGRATION）`** 协作领域，同时允许 `项目经理`、`前端负责人`、`后端负责人` 共同编辑与排期。
+4. **需求驱动研发协作流（需求 → 多领域任务拆解 → 并行开发与联调）**：
+   - **项目需求池（Requirements）**：`项目经理 (PM)` 或 `产品经理 (PRODUCT)` 可在项目内提出和维护业务需求（含需求描述/验收标准、原型外链、截图与 PRD 附件、优先级与状态流转）。
+   - **任务关联需求**：各领域负责人（产品/UI/前端/后端）或 PM 在拆解执行任务时可关联到具体需求（也可直接从需求卡片一键「+ 拆解关联任务」）；日常技术重构或运维任务支持不绑定需求（`requirement_id` 可空）。
+   - **双向透视与聚合**：需求卡片自动聚合名下所有关联任务的**整体完成进度、总预计工时与总实际耗时**；任务详情抽屉与清单/甘特图直接展示关联需求标签，点击即可对照查阅需求详情与验收标准，并支持按需求筛选任务。
+   - 支持 **「后端接口评审 → 前后端同步并行开发（SS）→ 开发尾声重叠进入联调（FF/FS）」**，新增 **`联调（INTEGRATION）`** 协作领域，允许 `项目经理`、`前端负责人`、`后端负责人` 共同编辑与排期。
 5. **长跨度甘特图（数月～一年以上）与多维工时统计**：
    - PC 端支持 `日 / 周 / 月 / 季 / 全览(Fit)` 5 级缩放、双层粘性时间表头、阶段折叠、窄条外部标签、点击定位、今日基准线、拖拽改期及 3 类语义依赖连线（`FS` 串行、`SS` 同步并行、`FF` 联调汇合）。
    - 移动端提供 **竖向路线图（长周期推荐）** 与 **横向甘特轴（支持月/季/全览及宽屏轴切换）** 双模式。
@@ -46,6 +48,8 @@
 | 查看全部项目、阶段、里程碑、任务、甘特图、工时、日志 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 编辑项目信息、归档项目、增删项目成员及分配角色 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | 编辑合同项目 5 大阶段起止时间 / 非合同项目里程碑节点 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 新建/编辑/删除项目需求（`Requirement`）及变更需求状态 | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| 从需求下拆解本领域任务 / 将本领域任务关联到某个需求 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
 | 新建/编辑/删除/指派/排期/估时 `产品 (PRODUCT)` 任务 | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | 新建/编辑/删除/指派/排期/估时 `UI设计 (UI)` 任务 | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ |
 | 新建/编辑/删除/指派/排期/估时 `后端 (BACKEND)` 任务 | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
@@ -69,10 +73,11 @@
   - 6 大任务领域采用独立柔和 Tonal Chip 配色（产品紫、UI 粉、前端蓝、后端绿、联调橙、通用灰）。
   - 所有日期、工时、百分比、偏差统一启用 `font-variant-numeric: tabular-nums`。
 - **响应式断点**：
-  - **PC 端（`>= 1024px`）**：左侧可折叠 Navigation Drawer（248px）+ 中间主工作区（清单 / 甘特图 / 工时统计 / 成员设置）+ 右侧任务详情抽屉（380px）。
-  - **平板/移动端（`< 1024px`）**：顶部精简 AppBar + 底部 4 入口 M3 Navigation Bar（`今日` / `项目` / `甘特` / `我的`）+ 右下角角色感知 FAB + M3 Modal Bottom Sheet 任务抽屉。
+  - **PC 端（`>= 1024px`）**：左侧可折叠 Navigation Drawer（248px）+ 中间主工作区（**需求池** / 任务清单 / 项目甘特图 / 工时统计 / 成员设置）+ 右侧任务或需求详情抽屉（380px）。
+  - **平板/移动端（`< 1024px`）**：顶部精简 AppBar + 底部 4 入口 M3 Navigation Bar（`今日` / `项目`（内含需求池与阶段任务切换） / `甘特` / `我的`）+ 右下角角色感知 FAB + M3 Modal Bottom Sheet 抽屉。
 - **核心前端单元**：
-  - `useProjectPermissions(project)`：统一输出当前用户在目标项目的细粒度能力布尔值，驱动表单只读态与权限提示 Tooltip。
+  - `useProjectPermissions(project)`：统一输出当前用户在目标项目的细粒度能力布尔值（含 `canManageRequirements`），驱动表单只读态与权限提示 Tooltip。
+  - `RequirementsBoard`：项目需求池列表/卡片视图，展示每个需求的提出人、状态、验收标准/附件、自动聚合的关联任务完成度与需求总工时，支持一键「+ 拆解关联任务」与点击跳转过滤。
   - `HoursSummaryStrip`：展示项目总用时、我在本项目的用时、按分工人员/按职能领域工时胶囊，支持一键折叠与点击联动筛选。
   - `LongSpanGantt`（PC）与 `MobileDualGantt`（移动端竖向路线图 + 横向宽屏甘特轴）。
   - `RichCommentComposer`：监听 `onPaste` 剪贴板图片/文件、`onDrop` 拖拽文件及文件选择器，先调 `/api/uploads` 获取附件 ID，再随评论提交。
@@ -101,12 +106,16 @@
    - `POST / PATCH / DELETE /api/projects/:id/milestones/...`：管理非合同项目时间节点（仅 `PM`）。
    - `GET /api/projects/:id/hours-summary`：实时聚合项目总工时、当前登录用户工时、各分工成员工时、各领域工时与各阶段工时。
    - `GET /api/projects/:id/export/csv`：导出带 UTF-8 BOM 的 Excel 兼容 CSV 报表。
-6. **`TasksModule`**：
-   - `GET /api/tasks`：支持视图查询（`scope=inbox|today|next7days|my|project`）及领域/负责人/状态筛选；严格保证 `inbox` 任务仅返回 `creatorId === user.id`。
-   - `POST /api/tasks`、`PATCH /api/tasks/:id`、`DELETE /api/tasks/:id`：通过 `PermissionService` 校验领域与字段级权限；每次关键字段变更在同一数据库事务内自动写入 `task_audit_logs`。
+6. **`RequirementsModule`（项目需求管理）**：
+   - `GET /api/projects/:id/requirements`：全员可读，返回需求列表及每个需求自动聚合的关联任务数量、平均进度、总预计工时与总实际工时。
+   - `GET /api/requirements/:reqId`：查询单个需求详情、附件及关联的全部执行任务列表。
+   - `POST /api/projects/:id/requirements`、`PATCH /api/requirements/:reqId`、`DELETE /api/requirements/:reqId`：通过 `PermissionService.canManageRequirements` 校验，仅允许本项目的 `PM`、`PRODUCT`（产品经理）或系统管理员操作；删除需求时关联任务的 `requirement_id` 自动置空（`SetNull`），不误删已执行的研发任务。
+7. **`TasksModule`**：
+   - `GET /api/tasks`：支持视图查询（`scope=inbox|today|next7days|my|project`）及按**关联需求（`requirementId`）**、领域、负责人、状态筛选；严格保证 `inbox` 任务仅返回 `creatorId === user.id`。
+   - `POST /api/tasks`、`PATCH /api/tasks/:id`、`DELETE /api/tasks/:id`：支持传入或修改 `requirementId`（校验该需求属于同一 `projectId`），通过 `PermissionService` 校验领域与字段级权限；每次关键字段变更在同一数据库事务内自动写入 `task_audit_logs`。
    - `POST / PATCH / DELETE /api/tasks/:id/subtasks/...`：子任务增删改与勾选。
    - `PUT /api/tasks/:id/dependencies`：更新任务前置依赖列表（支持 `FS` / `SS` / `FF` / `SF` 与 `lagDays`），内置有向无环图（DFS）防循环依赖检测。
-7. **`CommentsModule` & `UploadsModule`**：
+8. **`CommentsModule` & `UploadsModule`**：
    - `POST /api/uploads`：使用 Multer 存储到持久化目录 `/app/uploads/YYYY-MM/`，生成 UUID 文件名，限制单文件 `<= 20MB` 且校验安全扩展名白名单，写入 `attachments` 表返回附件元数据。
    - `GET /api/tasks/:id/comments`、`POST /api/tasks/:id/comments`：全员可发表图文/附件评论。
 
@@ -125,6 +134,9 @@ erDiagram
     PROJECTS ||--o{ PROJECT_MEMBERS : has
     PROJECTS ||--o{ PROJECT_PHASES : has_5_phases
     PROJECTS ||--o{ PROJECT_MILESTONES : has_milestones
+    PROJECTS ||--o{ REQUIREMENTS : proposes
+    REQUIREMENTS ||--o{ TASKS : decomposes_into
+    REQUIREMENTS ||--o{ ATTACHMENTS : attaches_prd
     PROJECTS ||--o{ TASKS : contains
     USERS ||--o{ TASKS : assigned_to
     TASKS ||--o{ SUBTASKS : splits_into
@@ -140,6 +152,7 @@ erDiagram
 - `ProjectStatus`：`PLANNING` | `ACTIVE` | `PAUSED` | `COMPLETED` | `ARCHIVED`
 - `ProjectRole`：`PM` | `PRODUCT` | `UI` | `BACKEND` | `FRONTEND` | `MEMBER`
 - `PhaseStatus`：`NOT_STARTED` | `IN_PROGRESS` | `COMPLETED`
+- `RequirementStatus`：`DRAFT` | `APPROVED` | `IN_DEV` | `ACCEPTANCE` | `DONE` | `REJECTED`
 - `TaskDomain`：`PRODUCT` | `UI` | `FRONTEND` | `BACKEND` | `INTEGRATION` | `GENERAL`
 - `TaskPriority`：`NONE` | `LOW` | `MEDIUM` | `HIGH`
 - `TaskStatus`：`TODO` | `IN_PROGRESS` | `DONE` | `BLOCKED`
@@ -152,12 +165,13 @@ erDiagram
 4. **`project_members`**：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `user_id (FK users, Cascade)`, `roles (ProjectRole[])`（PostgreSQL 原生枚举数组）, `joined_at`；唯一索引 `(project_id, user_id)`。
 5. **`project_phases`**（合同项目 5 阶段）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `step_order (Int 1..5)`, `name`, `start_date (Date)`, `end_date (Date)`, `status (PhaseStatus)`, `remark`；唯一索引 `(project_id, step_order)`。
 6. **`project_milestones`**（非合同项目时间节点）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `name`, `target_date (Date)`, `status (PhaseStatus)`, `sort_order (Int)`, `remark`。
-7. **`tasks`**：`id (UUID PK)`, `project_id (FK projects?, null 表示个人收集箱)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `title`, `description`, `domain (TaskDomain)`, `priority (TaskPriority)`, `status (TaskStatus)`, `progress (Int 0..100)`, `start_date (Date?)`, `end_date (Date?)`, `estimated_hours (Decimal(8,1) default 0)`, `actual_hours (Decimal(8,1) default 0)`, `assignee_id (FK users?)`, `creator_id (FK users)`, `sort_order (Int)`, `completed_at`, `created_at`, `updated_at`；索引 `(project_id, phase_id)`、`assignee_id`、`end_date`。
-8. **`subtasks`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `title`, `is_done (Boolean)`, `sort_order (Int)`。
-9. **`task_dependencies`**：`id (UUID PK)`, `predecessor_id (FK tasks, Cascade)`, `successor_id (FK tasks, Cascade)`, `type (DependencyType default 'FS')`, `lag_days (Int default 0)`；唯一索引 `(predecessor_id, successor_id)`。
-10. **`task_comments`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `author_id (FK users)`, `content (Text)`, `created_at`。
-11. **`attachments`**：`id (UUID PK)`, `comment_id (FK task_comments?, Cascade)`, `task_id (FK tasks?, Cascade)`, `uploader_id (FK users)`, `original_name`, `stored_path`, `mime_type`, `size_bytes (Int)`, `is_image (Boolean)`, `created_at`。
-12. **`task_audit_logs`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `actor_id (FK users)`, `action`, `changes (JsonB)`, `summary`, `created_at`；索引 `(task_id, created_at DESC)`。
+7. **`requirements`**（项目业务需求表）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `code (项目内可读编号如 REQ-01)`, `title`, `description (Markdown 需求说明与验收标准)`, `external_url (原型/文档链接?)`, `priority (TaskPriority)`, `status (RequirementStatus)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `target_date (Date?)`, `creator_id (FK users)`, `created_at`, `updated_at`；索引 `(project_id, status)`。
+8. **`tasks`**：`id (UUID PK)`, `project_id (FK projects?, null 表示个人收集箱)`, `requirement_id (FK requirements?, onDelete: SetNull, 关联业务需求)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `title`, `description`, `domain (TaskDomain)`, `priority (TaskPriority)`, `status (TaskStatus)`, `progress (Int 0..100)`, `start_date (Date?)`, `end_date (Date?)`, `estimated_hours (Decimal(8,1) default 0)`, `actual_hours (Decimal(8,1) default 0)`, `assignee_id (FK users?)`, `creator_id (FK users)`, `sort_order (Int)`, `completed_at`, `created_at`, `updated_at`；索引 `(project_id, phase_id)`、`(project_id, requirement_id)`、`assignee_id`、`end_date`。
+9. **`subtasks`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `title`, `is_done (Boolean)`, `sort_order (Int)`。
+10. **`task_dependencies`**：`id (UUID PK)`, `predecessor_id (FK tasks, Cascade)`, `successor_id (FK tasks, Cascade)`, `type (DependencyType default 'FS')`, `lag_days (Int default 0)`；唯一索引 `(predecessor_id, successor_id)`。
+11. **`task_comments`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `author_id (FK users)`, `content (Text)`, `created_at`。
+12. **`attachments`**：`id (UUID PK)`, `requirement_id (FK requirements?, Cascade)`, `comment_id (FK task_comments?, Cascade)`, `task_id (FK tasks?, Cascade)`, `uploader_id (FK users)`, `original_name`, `stored_path`, `mime_type`, `size_bytes (Int)`, `is_image (Boolean)`, `created_at`。
+13. **`task_audit_logs`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `actor_id (FK users)`, `action`, `changes (JsonB)`, `summary`, `created_at`；索引 `(task_id, created_at DESC)`。
 
 ---
 
@@ -186,6 +200,6 @@ erDiagram
 
 ## 7. 测试与验收策略
 
-1. **后端单元测试**：针对 `PermissionService`（覆盖 6 种角色单选/多角色并集、联调领域双端共管、执行人字段级越权拦截）及甘特依赖防循环（DAG 环检测）编写完整单元测试。
-2. **后端接口集成验证**：验证首个管理员注册、普通用户待审核拦截、管理员审核通过登录、合同项目自动生成 5 阶段、工时聚合计算（项目总计 / 我的工时 / 各人员与各领域工时）、评论图片/附件上传与变更日志落库。
+1. **后端单元测试**：针对 `PermissionService`（覆盖 6 种角色单选/多角色并集、PM+产品经理需求管理权限、联调领域双端共管、执行人字段级越权拦截）及甘特依赖防循环（DAG 环检测）编写完整单元测试。
+2. **后端接口集成验证**：验证首个管理员注册、普通用户待审核拦截、管理员审核通过登录、合同项目自动生成 5 阶段、需求池 CRUD 与任务关联需求（含需求维度进度与总工时自动聚合）、项目工时聚合计算（项目总计 / 我的工时 / 各人员与各领域工时）、评论图片/附件上传与变更日志落库。
 3. **前端与 Docker 端到端构建验证**：验证 TypeScript 类型检查、Vite 生产构建、`docker compose up -d --build` 容器健康启动及重启容器后的数据持久化保留。
