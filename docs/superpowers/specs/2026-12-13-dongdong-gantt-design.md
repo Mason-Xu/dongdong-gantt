@@ -16,10 +16,15 @@
 2. **全员透明查看，按项目多角色并集编辑**：
    - 所有已审核通过的登录用户对全部项目、阶段、里程碑、任务清单、甘特图、工时统计、评论与变更日志拥有一致的只读查看权限（个人收集箱除外，收集箱仅创建者本人可见）。
    - 编辑权限按项目内分配的角色集合取**并集**。同一成员在同一项目可同时拥有多个角色（例如 `前端负责人` + `小组员`）。
-3. **双项目生命周期模型**：
-   - **合同项目（`CONTRACT`）**：创建时自动初始化固定 5 大标准阶段——`项目前期准备`、`项目评审`、`项目开发中`、`项目中期验收`、`项目终验`。
-   - **非合同项目（`NON_CONTRACT`）**：自定义维护「项目时间节点（里程碑）」与「任务时间节点」。
-4. **需求驱动研发协作流（需求 → 多领域任务拆解 → 并行开发与联调）**：
+3. **双项目生命周期 + 多次迭代（Iterations）双维管理**：
+   - **合同视角（大阶段/里程碑）**：
+     - **合同项目（`CONTRACT`）**：创建时自动初始化固定 5 大标准阶段——`项目前期准备`、`项目评审`、`项目开发中`、`项目中期验收`、`项目终验`。
+     - **非合同项目（`NON_CONTRACT`）**：自定义维护「项目时间节点（里程碑）」与「任务时间节点」。
+   - **研发交付视角（多次迭代 `project_iterations`）**：
+     - 无论合同项目还是非合同项目，均可维护多次迭代（如 `第 1 次迭代 (V1.0)`、`第 2 次迭代 (V1.1)`、`第 3 次迭代 (V2.0)`，含起止日期、迭代目标、状态 `规划中 / 进行中 / 已完成`）。
+     - **需求归属迭代**：不同迭代对应不同需求集合（未排期需求归入「待规划 Backlog」）；从需求拆解的任务自动继承所属迭代，也支持将跨期任务或遗留 Bug 调整至下一次迭代。
+     - **全局迭代切换 & 甘特多维分组**：项目顶部提供「迭代筛选器（全部迭代 / 第 1 次迭代 / 第 2 次迭代…）」，切换后需求池、任务清单、甘特图、Bug 池与工时一览条（总计 / 我的 / 分工人员工时）实时联动；甘特图支持一键切换 **`按合同阶段分组` / `按迭代分组` / `按需求分组`**。
+4. **需求驱动研发协作流（迭代 → 需求 → 多领域任务拆解 → 并行开发与联调）**：
    - **项目需求池（Requirements）**：`项目经理 (PM)` 或 `产品经理 (PRODUCT)` 可在项目内提出和维护业务需求（含需求描述/验收标准、原型外链、截图与 PRD 附件、优先级与状态流转）。
    - **任务关联需求**：各领域负责人（产品/UI/前端/后端）或 PM 在拆解执行任务时可关联到具体需求（也可直接从需求卡片一键「+ 拆解关联任务」）；日常技术重构或运维任务支持不绑定需求（`requirement_id` 可空）。
    - **双向透视与聚合**：需求卡片自动聚合名下所有关联任务的**整体完成进度、总预计工时与总实际耗时**；任务详情抽屉与清单/甘特图直接展示关联需求标签，点击即可对照查阅需求详情与验收标准，并支持按需求筛选任务。
@@ -57,7 +62,8 @@
 | 查看全部项目、阶段、里程碑、任务、甘特图、工时、日志 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 编辑项目信息、归档项目、增删项目成员及分配角色 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | 编辑合同项目 5 大阶段起止时间 / 非合同项目里程碑节点 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| 新建/编辑/删除项目需求（`Requirement`）及变更需求状态 | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| 新建/编辑/关闭项目迭代（第 1 次 / 第 2 次迭代及起止时间） | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| 新建/编辑/删除项目需求（`Requirement`）、分配所属迭代及变更状态 | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | 从需求下拆解本领域任务 / 将本领域任务关联到某个需求 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
 | 新建/编辑/删除/指派/排期/估时 `产品 (PRODUCT)` 任务 | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | 新建/编辑/删除/指派/排期/估时 `UI设计 (UI)` 任务 | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ |
@@ -87,11 +93,12 @@
   - **PC 端（`>= 1024px`）**：左侧可折叠 Navigation Drawer（248px）+ 中间主工作区（**需求池** / 任务清单 / 项目甘特图 / **Bug 缺陷** / 工时统计 / 成员设置）+ 右侧任务/Bug/需求详情抽屉（380px）。
   - **平板/移动端（`< 1024px`）**：顶部精简 AppBar + 底部 4 入口 M3 Navigation Bar（`今日` / `项目`（内含需求池、阶段任务与 Bug 缺陷切换） / `甘特` / `我的`）+ 右下角角色感知 FAB（支持快速新建任务或提 Bug）+ M3 Modal Bottom Sheet 抽屉。
 - **核心前端单元**：
-  - `useProjectPermissions(project)`：统一输出当前用户在目标项目的细粒度能力布尔值（含 `canManageRequirements`），驱动表单只读态与权限提示 Tooltip。
-  - `RequirementsBoard`：项目需求池列表/卡片视图，展示每个需求的提出人、状态、验收标准/附件、自动聚合的关联任务完成度与需求总工时，支持一键「+ 拆解关联任务」、切换查看「进行中 / 已上线历史需求 / 全部」与关键词历史搜索。
-  - `HistoryArchiveExplorer`：支持随时回查已结项归档项目、滴答清单式底部可折叠「已完成历史任务区」（展示完成日期与最终工时偏差）、全文检索历史需求与任务，以及在个人中心查看个人历史参与任务与累计工时台账。
-  - `HoursSummaryStrip`：展示项目总用时、我在本项目的用时、按分工人员/按职能领域工时胶囊，支持一键折叠与点击联动筛选。
-  - `LongSpanGantt`（PC）与 `MobileDualGantt`（移动端竖向路线图 + 横向宽屏甘特轴）。
+  - `useProjectPermissions(project)`：统一输出当前用户在目标项目的细粒度能力布尔值（含 `canManageRequirements`、`canManageIterations`），驱动表单只读态与权限提示 Tooltip。
+  - `IterationSelector`：项目顶部全局迭代切换器（`全部迭代` / `第 1 次迭代 · 已完成` / `第 2 次迭代 · 进行中`…），一键聚焦某一迭代的需求、任务、甘特排期、Bug 与该迭代工时明细；支持 PM/产品经理新建或完结迭代。
+  - `RequirementsBoard`：项目需求池列表/卡片视图，支持按迭代分组（含「待规划 Backlog」），展示每个需求的提出人、所属迭代、状态、验收标准/附件、自动聚合的关联任务完成度与需求总工时，支持一键「+ 拆解关联任务」、切换查看「进行中 / 已上线历史需求 / 全部」与关键词历史搜索。
+  - `HistoryArchiveExplorer`：支持随时回查已结项归档项目、历史已完成迭代（如第 1 次迭代完整复盘）、滴答清单式底部可折叠「已完成历史任务区」（展示完成日期与最终工时偏差）、全文检索历史需求与任务，以及在个人中心查看个人历史参与任务与累计工时台账。
+  - `HoursSummaryStrip`：展示当前范围（整个项目或选定迭代）的总用时、我在本项目的用时、按分工人员/按职能领域工时胶囊，支持一键折叠与点击联动筛选。
+  - `LongSpanGantt`（PC，支持 `按阶段 / 按迭代 / 按需求` 分组切换与 5 档缩放）与 `MobileDualGantt`（移动端竖向路线图 + 横向宽屏甘特轴）。
   - `RichCommentComposer`：监听 `onPaste` 剪贴板图片/文件、`onDrop` 拖拽文件及文件选择器，先调 `/api/uploads` 获取附件 ID，再随评论提交。
 
 ---
@@ -116,15 +123,17 @@
    - `PATCH /api/projects/:id`、`PUT /api/projects/:id/members`：仅该项目 `PM` 或系统管理员可操作。
    - `PATCH /api/projects/:id/phases/:phaseId`：编辑合同项目 5 阶段起止日期与状态（仅 `PM`）。
    - `POST / PATCH / DELETE /api/projects/:id/milestones/...`：管理非合同项目时间节点（仅 `PM`）。
-   - `GET /api/projects/:id/hours-summary`：实时聚合项目总工时、当前登录用户工时、各分工成员工时、各领域工时与各阶段工时。
-   - `GET /api/projects/:id/export/csv`：导出带 UTF-8 BOM 的 Excel 兼容 CSV 报表。
+   - `GET / POST / PATCH / DELETE /api/projects/:id/iterations/...`：管理项目多次迭代（如第 1 次、第 2 次迭代的起止时间、目标与状态，允许 `PM` 或 `PRODUCT` 操作；查询全员可读并返回各迭代的需求数、任务进度与总工时）。
+   - `GET /api/projects/:id/hours-summary`：支持可选 `iterationId` 参数，实时聚合整个项目或指定迭代的总工时、当前登录用户工时、各分工成员工时、各领域工时与各阶段/各迭代工时。
+   - `GET /api/projects/:id/export/csv`：支持按全项目或指定迭代导出带 UTF-8 BOM 的 Excel 兼容 CSV 报表。
 6. **`RequirementsModule`（项目需求管理）**：
-   - `GET /api/projects/:id/requirements`：全员可读，返回需求列表及每个需求自动聚合的关联任务数量、平均进度、总预计工时与总实际工时。
-   - `GET /api/requirements/:reqId`：查询单个需求详情、附件及关联的全部执行任务列表。
-   - `POST /api/projects/:id/requirements`、`PATCH /api/requirements/:reqId`、`DELETE /api/requirements/:reqId`：通过 `PermissionService.canManageRequirements` 校验，仅允许本项目的 `PM`、`PRODUCT`（产品经理）或系统管理员操作；`DELETE` 采用软删除（记录 `deleted_at`），已完成需求记录 `completed_at` 永久保留历史关联与台账。
+   - `GET /api/projects/:id/requirements`：全员可读，支持按 `iterationId`（含 `unassigned` 待规划池）和状态筛选，返回需求列表及每个需求自动聚合的关联任务数量、平均进度、总预计工时与总实际工时。
+   - `GET /api/requirements/:reqId`：查询单个需求详情、所属迭代、附件及关联的全部执行任务列表。
+   - `POST /api/projects/:id/requirements`、`PATCH /api/requirements/:reqId`、`DELETE /api/requirements/:reqId`：通过 `PermissionService.canManageRequirements` 校验，仅允许本项目的 `PM`、`PRODUCT`（产品经理）或系统管理员操作；支持绑定/调整 `iterationId`；`DELETE` 采用软删除（记录 `deleted_at`），已完成需求记录 `completed_at` 永久保留历史关联与台账。
 7. **`TasksModule`（统一支撑研发任务与联调测试 Bug）**：
-   - `GET /api/tasks`：支持视图查询（`scope=inbox|today|next7days|my|history|project`）及按**任务类型（`kind=TASK|BUG`）**、严重程度（`severity`）、**关联需求（`requirementId`）**、领域、负责人、状态（含 `PENDING_VERIFY` 待回归验证与 `DONE` 已完成历史）、关键词全文检索与完成日期区间筛选；严格保证 `inbox` 任务仅返回 `creatorId === user.id` 且仅过滤 `deleted_at IS NULL`。
+   - `GET /api/tasks`：支持视图查询（`scope=inbox|today|next7days|my|history|project`）及按**迭代（`iterationId`）**、**任务类型（`kind=TASK|BUG`）**、严重程度（`severity`）、**关联需求（`requirementId`）**、领域、负责人、状态（含 `PENDING_VERIFY` 待回归验证与 `DONE` 已完成历史）、关键词全文检索与完成日期区间筛选；严格保证 `inbox` 任务仅返回 `creatorId === user.id` 且仅过滤 `deleted_at IS NULL`。
    - `POST /api/tasks`、`PATCH /api/tasks/:id`、`DELETE /api/tasks/:id`：
+     - 创建任务时若关联了 `requirementId` 且未显式指定 `iterationId`，自动继承该需求的 `iterationId`（也允许显式指定其他迭代以支持跨迭代任务或 Bug 顺延修复）；
      - 当 `kind === 'BUG'` 时，允许任意已审核登录成员提交（支持携带贴图附件 ID、`severity`、`requirementId`、`relatedTaskId` 与指派修复人）；
      - 校验领域与字段级权限；当 Bug 由 `PENDING_VERIFY` 打回 `IN_PROGRESS` 时自动递增 `reopenCount`；
      - `DELETE` 采用软删除（记录 `deleted_at`），已完成任务与已关闭 Bug 永久保留 `completed_at` 与历史数据；每次关键字段变更在同一数据库事务内自动写入 `task_audit_logs`。
@@ -149,6 +158,9 @@ erDiagram
     PROJECTS ||--o{ PROJECT_MEMBERS : has
     PROJECTS ||--o{ PROJECT_PHASES : has_5_phases
     PROJECTS ||--o{ PROJECT_MILESTONES : has_milestones
+    PROJECTS ||--o{ PROJECT_ITERATIONS : has_iterations
+    PROJECT_ITERATIONS ||--o{ REQUIREMENTS : scopes
+    PROJECT_ITERATIONS ||--o{ TASKS : schedules
     PROJECTS ||--o{ REQUIREMENTS : proposes
     REQUIREMENTS ||--o{ TASKS : decomposes_into
     REQUIREMENTS ||--o{ ATTACHMENTS : attaches_prd
@@ -167,6 +179,7 @@ erDiagram
 - `ProjectStatus`：`PLANNING` | `ACTIVE` | `PAUSED` | `COMPLETED` | `ARCHIVED`
 - `ProjectRole`：`PM` | `PRODUCT` | `UI` | `BACKEND` | `FRONTEND` | `MEMBER`
 - `PhaseStatus`：`NOT_STARTED` | `IN_PROGRESS` | `COMPLETED`
+- `IterationStatus`：`PLANNING` | `ACTIVE` | `COMPLETED`
 - `RequirementStatus`：`DRAFT` | `APPROVED` | `IN_DEV` | `ACCEPTANCE` | `DONE` | `REJECTED`
 - `TaskDomain`：`PRODUCT` | `UI` | `FRONTEND` | `BACKEND` | `INTEGRATION` | `GENERAL`
 - `TaskKind`：`TASK` | `BUG`
@@ -182,13 +195,14 @@ erDiagram
 4. **`project_members`**：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `user_id (FK users, Cascade)`, `roles (ProjectRole[])`（PostgreSQL 原生枚举数组）, `joined_at`；唯一索引 `(project_id, user_id)`。
 5. **`project_phases`**（合同项目 5 阶段）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `step_order (Int 1..5)`, `name`, `start_date (Date)`, `end_date (Date)`, `status (PhaseStatus)`, `remark`；唯一索引 `(project_id, step_order)`。
 6. **`project_milestones`**（非合同项目时间节点）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `name`, `target_date (Date)`, `status (PhaseStatus)`, `sort_order (Int)`, `remark`。
-7. **`requirements`**（项目业务需求表）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `code (项目内可读编号如 REQ-01)`, `title`, `description (Markdown 需求说明与验收标准)`, `external_url (原型/文档链接?)`, `priority (TaskPriority)`, `status (RequirementStatus)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `target_date (Date?)`, `completed_at (Timestamp?)`, `deleted_at (Timestamp?)`, `creator_id (FK users)`, `created_at`, `updated_at`；索引 `(project_id, status)`。
-8. **`tasks`（研发任务 + 联调测试 Bug 统一表）**：`id (UUID PK)`, `project_id (FK projects?, null 表示个人收集箱)`, `kind (TaskKind default 'TASK')`, `severity (BugSeverity?, 仅 BUG 使用)`, `reopen_count (Int default 0)`, `requirement_id (FK requirements?, onDelete: SetNull, 关联业务需求)`, `related_task_id (FK tasks?, onDelete: SetNull, Bug 关联的研发任务)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `title`, `description`, `domain (TaskDomain)`, `priority (TaskPriority)`, `status (TaskStatus)`, `progress (Int 0..100)`, `start_date (Date?)`, `end_date (Date?)`, `estimated_hours (Decimal(8,1) default 0)`, `actual_hours (Decimal(8,1) default 0)`, `assignee_id (FK users?)`, `creator_id (FK users, Bug 场景下即报告人)`, `sort_order (Int)`, `completed_at (Timestamp?)`, `deleted_at (Timestamp?)`, `created_at`, `updated_at`；索引 `(project_id, kind, status)`、`(project_id, phase_id)`、`(project_id, requirement_id)`、`assignee_id`、`end_date`、`completed_at`。
-9. **`subtasks`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `title`, `is_done (Boolean)`, `sort_order (Int)`。
-10. **`task_dependencies`**：`id (UUID PK)`, `predecessor_id (FK tasks, Cascade)`, `successor_id (FK tasks, Cascade)`, `type (DependencyType default 'FS')`, `lag_days (Int default 0)`；唯一索引 `(predecessor_id, successor_id)`。
-11. **`task_comments`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `author_id (FK users)`, `content (Text)`, `created_at`。
-12. **`attachments`**：`id (UUID PK)`, `requirement_id (FK requirements?, Cascade)`, `comment_id (FK task_comments?, Cascade)`, `task_id (FK tasks?, Cascade)`, `uploader_id (FK users)`, `original_name`, `stored_path`, `mime_type`, `size_bytes (Int)`, `is_image (Boolean)`, `created_at`。
-13. **`task_audit_logs`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `actor_id (FK users)`, `action`, `changes (JsonB)`, `summary`, `created_at`；索引 `(task_id, created_at DESC)`。
+7. **`project_iterations`**（项目多次迭代表，合同/非合同项目通用）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `seq_no (Int 迭代序号如 1, 2, 3)`, `name (如 第1次迭代 V1.0)`, `goal (迭代目标说明?)`, `start_date (Date)`, `end_date (Date)`, `status (IterationStatus default 'PLANNING')`, `completed_at (Timestamp?)`, `created_by_id (FK users)`, `created_at`, `updated_at`；唯一索引 `(project_id, seq_no)`。
+8. **`requirements`**（项目业务需求表）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `iteration_id (FK project_iterations?, onDelete: SetNull, 所属迭代；空表示待规划 Backlog)`, `code (项目内可读编号如 REQ-01)`, `title`, `description (Markdown 需求说明与验收标准)`, `external_url (原型/文档链接?)`, `priority (TaskPriority)`, `status (RequirementStatus)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `target_date (Date?)`, `completed_at (Timestamp?)`, `deleted_at (Timestamp?)`, `creator_id (FK users)`, `created_at`, `updated_at`；索引 `(project_id, iteration_id, status)`。
+9. **`tasks`（研发任务 + 联调测试 Bug 统一表）**：`id (UUID PK)`, `project_id (FK projects?, null 表示个人收集箱)`, `iteration_id (FK project_iterations?, onDelete: SetNull, 所属迭代)`, `kind (TaskKind default 'TASK')`, `severity (BugSeverity?, 仅 BUG 使用)`, `reopen_count (Int default 0)`, `requirement_id (FK requirements?, onDelete: SetNull, 关联业务需求)`, `related_task_id (FK tasks?, onDelete: SetNull, Bug 关联的研发任务)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `title`, `description`, `domain (TaskDomain)`, `priority (TaskPriority)`, `status (TaskStatus)`, `progress (Int 0..100)`, `start_date (Date?)`, `end_date (Date?)`, `estimated_hours (Decimal(8,1) default 0)`, `actual_hours (Decimal(8,1) default 0)`, `assignee_id (FK users?)`, `creator_id (FK users, Bug 场景下即报告人)`, `sort_order (Int)`, `completed_at (Timestamp?)`, `deleted_at (Timestamp?)`, `created_at`, `updated_at`；索引 `(project_id, iteration_id, kind, status)`、`(project_id, phase_id)`、`(project_id, requirement_id)`、`assignee_id`、`end_date`、`completed_at`。
+10. **`subtasks`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `title`, `is_done (Boolean)`, `sort_order (Int)`。
+11. **`task_dependencies`**：`id (UUID PK)`, `predecessor_id (FK tasks, Cascade)`, `successor_id (FK tasks, Cascade)`, `type (DependencyType default 'FS')`, `lag_days (Int default 0)`；唯一索引 `(predecessor_id, successor_id)`。
+12. **`task_comments`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `author_id (FK users)`, `content (Text)`, `created_at`。
+13. **`attachments`**：`id (UUID PK)`, `requirement_id (FK requirements?, Cascade)`, `comment_id (FK task_comments?, Cascade)`, `task_id (FK tasks?, Cascade)`, `uploader_id (FK users)`, `original_name`, `stored_path`, `mime_type`, `size_bytes (Int)`, `is_image (Boolean)`, `created_at`。
+14. **`task_audit_logs`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `actor_id (FK users)`, `action`, `changes (JsonB)`, `summary`, `created_at`；索引 `(task_id, created_at DESC)`。
 
 ---
 
