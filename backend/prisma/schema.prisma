@@ -1,0 +1,399 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  PENDING
+  APPROVED
+  DISABLED
+}
+
+enum ProjectType {
+  CONTRACT
+  NON_CONTRACT
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum ProjectRole {
+  PM
+  PRODUCT
+  UI
+  BACKEND
+  FRONTEND
+  MEMBER
+}
+
+enum PhaseStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum IterationStatus {
+  PLANNING
+  ACTIVE
+  COMPLETED
+}
+
+enum RequirementStatus {
+  DRAFT
+  APPROVED
+  IN_DEV
+  ACCEPTANCE
+  DONE
+  REJECTED
+}
+
+enum TaskDomain {
+  PRODUCT
+  UI
+  FRONTEND
+  BACKEND
+  INTEGRATION
+  GENERAL
+}
+
+enum TaskKind {
+  TASK
+  BUG
+}
+
+enum BugSeverity {
+  P0
+  P1
+  P2
+  P3
+}
+
+enum TaskPriority {
+  NONE
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  PENDING_VERIFY
+  DONE
+  BLOCKED
+}
+
+enum DependencyType {
+  FS
+  SS
+  FF
+  SF
+}
+
+model User {
+  id               String          @id @default(uuid())
+  email            String          @unique
+  username         String          @unique
+  passwordHash     String          @map("password_hash")
+  displayName      String          @map("display_name")
+  avatarUrl        String?         @map("avatar_url")
+  status           UserStatus      @default(PENDING)
+  isSystemAdmin    Boolean         @default(false) @map("is_system_admin")
+  canCreateProject Boolean         @default(false) @map("can_create_project")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  createdInvites   InviteCode[]
+  createdProjects  Project[]
+  memberships      ProjectMember[]
+  createdIters     ProjectIteration[]
+  createdReqs      Requirement[]
+  assignedTasks    Task[]          @relation("TaskAssignee")
+  createdTasks     Task[]          @relation("TaskCreator")
+  comments         TaskComment[]
+  uploads          Attachment[]
+  auditLogs        TaskAuditLog[]
+
+  @@map("users")
+}
+
+model InviteCode {
+  id          String    @id @default(uuid())
+  code        String    @unique
+  maxUses     Int       @default(1) @map("max_uses")
+  usedCount   Int       @default(0) @map("used_count")
+  expiresAt   DateTime? @map("expires_at")
+  createdById String    @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  createdBy   User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@map("invite_codes")
+}
+
+model Project {
+  id          String             @id @default(uuid())
+  name        String
+  description String?
+  type        ProjectType        @default(CONTRACT)
+  status      ProjectStatus      @default(ACTIVE)
+  startDate   DateTime           @map("start_date") @db.Date
+  endDate     DateTime           @map("end_date") @db.Date
+  archivedAt  DateTime?          @map("archived_at")
+  createdById String             @map("created_by_id")
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  createdBy    User               @relation(fields: [createdById], references: [id])
+  members      ProjectMember[]
+  phases       ProjectPhase[]
+  milestones   ProjectMilestone[]
+  iterations   ProjectIteration[]
+  requirements Requirement[]
+  tasks        Task[]
+
+  @@map("projects")
+}
+
+model ProjectMember {
+  id        String        @id @default(uuid())
+  projectId String        @map("project_id")
+  userId    String        @map("user_id")
+  roles     ProjectRole[]
+  joinedAt  DateTime      @default(now()) @map("joined_at")
+
+  project   Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@map("project_members")
+}
+
+model ProjectPhase {
+  id        String        @id @default(uuid())
+  projectId String        @map("project_id")
+  stepOrder Int           @map("step_order")
+  name      String
+  startDate DateTime      @map("start_date") @db.Date
+  endDate   DateTime      @map("end_date") @db.Date
+  status    PhaseStatus   @default(NOT_STARTED)
+  remark    String?
+
+  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requirements Requirement[]
+  tasks        Task[]
+
+  @@unique([projectId, stepOrder])
+  @@map("project_phases")
+}
+
+model ProjectMilestone {
+  id         String        @id @default(uuid())
+  projectId  String        @map("project_id")
+  name       String
+  targetDate DateTime      @map("target_date") @db.Date
+  status     PhaseStatus   @default(NOT_STARTED)
+  sortOrder  Int           @default(0) @map("sort_order")
+  remark     String?
+
+  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  requirements Requirement[]
+  tasks        Task[]
+
+  @@map("project_milestones")
+}
+
+model ProjectIteration {
+  id          String          @id @default(uuid())
+  projectId   String          @map("project_id")
+  seqNo       Int             @map("seq_no")
+  name        String
+  goal        String?
+  startDate   DateTime        @map("start_date") @db.Date
+  endDate     DateTime        @map("end_date") @db.Date
+  status      IterationStatus @default(PLANNING)
+  completedAt DateTime?       @map("completed_at")
+  createdById String          @map("created_by_id")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy    User          @relation(fields: [createdById], references: [id])
+  requirements Requirement[]
+  tasks        Task[]
+
+  @@unique([projectId, seqNo])
+  @@map("project_iterations")
+}
+
+model Requirement {
+  id          String            @id @default(uuid())
+  projectId   String            @map("project_id")
+  iterationId String?           @map("iteration_id")
+  code        String
+  title       String
+  description String?
+  externalUrl String?           @map("external_url")
+  priority    TaskPriority      @default(MEDIUM)
+  status      RequirementStatus @default(DRAFT)
+  phaseId     String?           @map("phase_id")
+  milestoneId String?           @map("milestone_id")
+  targetDate  DateTime?         @map("target_date") @db.Date
+  completedAt DateTime?         @map("completed_at")
+  deletedAt   DateTime?         @map("deleted_at")
+  creatorId   String            @map("creator_id")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  project     Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  iteration   ProjectIteration? @relation(fields: [iterationId], references: [id], onDelete: SetNull)
+  phase       ProjectPhase?     @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+  milestone   ProjectMilestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  creator     User              @relation(fields: [creatorId], references: [id])
+  tasks       Task[]
+  attachments Attachment[]
+
+  @@index([projectId, iterationId, status])
+  @@map("requirements")
+}
+
+model Task {
+  id             String            @id @default(uuid())
+  projectId      String?           @map("project_id")
+  iterationId    String?           @map("iteration_id")
+  kind           TaskKind          @default(TASK)
+  severity       BugSeverity?
+  reopenCount    Int               @default(0) @map("reopen_count")
+  requirementId  String?           @map("requirement_id")
+  relatedTaskId  String?           @map("related_task_id")
+  phaseId        String?           @map("phase_id")
+  milestoneId    String?           @map("milestone_id")
+  title          String
+  description    String?
+  domain         TaskDomain        @default(GENERAL)
+  priority       TaskPriority      @default(MEDIUM)
+  status         TaskStatus        @default(TODO)
+  progress       Int               @default(0)
+  startDate      DateTime?         @map("start_date") @db.Date
+  endDate        DateTime?         @map("end_date") @db.Date
+  estimatedHours Decimal           @default(0) @map("estimated_hours") @db.Decimal(8, 1)
+  actualHours    Decimal           @default(0) @map("actual_hours") @db.Decimal(8, 1)
+  assigneeId     String?           @map("assignee_id")
+  creatorId      String            @map("creator_id")
+  sortOrder      Int               @default(0) @map("sort_order")
+  completedAt    DateTime?         @map("completed_at")
+  deletedAt      DateTime?         @map("deleted_at")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  project      Project?          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  iteration    ProjectIteration? @relation(fields: [iterationId], references: [id], onDelete: SetNull)
+  requirement  Requirement?      @relation(fields: [requirementId], references: [id], onDelete: SetNull)
+  relatedTask  Task?             @relation("BugRelatedTask", fields: [relatedTaskId], references: [id], onDelete: SetNull)
+  linkedBugs   Task[]            @relation("BugRelatedTask")
+  phase        ProjectPhase?     @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+  milestone    ProjectMilestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  assignee     User?             @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  creator      User              @relation("TaskCreator", fields: [creatorId], references: [id])
+
+  subtasks     Subtask[]
+  predecessors TaskDependency[]  @relation("SuccessorDeps")
+  successors   TaskDependency[]  @relation("PredecessorDeps")
+  comments     TaskComment[]
+  attachments  Attachment[]
+  auditLogs    TaskAuditLog[]
+
+  @@index([projectId, iterationId, kind, status])
+  @@index([projectId, phaseId])
+  @@index([projectId, requirementId])
+  @@index([assigneeId])
+  @@index([endDate])
+  @@index([completedAt])
+  @@map("tasks")
+}
+
+model Subtask {
+  id        String  @id @default(uuid())
+  taskId    String  @map("task_id")
+  title     String
+  isDone    Boolean @default(false) @map("is_done")
+  sortOrder Int     @default(0) @map("sort_order")
+
+  task      Task    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@map("subtasks")
+}
+
+model TaskDependency {
+  id            String         @id @default(uuid())
+  predecessorId String         @map("predecessor_id")
+  successorId   String         @map("successor_id")
+  type          DependencyType @default(FS)
+  lagDays       Int            @default(0) @map("lag_days")
+
+  predecessor   Task           @relation("PredecessorDeps", fields: [predecessorId], references: [id], onDelete: Cascade)
+  successor     Task           @relation("SuccessorDeps", fields: [successorId], references: [id], onDelete: Cascade)
+
+  @@unique([predecessorId, successorId])
+  @@map("task_dependencies")
+}
+
+model TaskComment {
+  id          String       @id @default(uuid())
+  taskId      String       @map("task_id")
+  authorId    String       @map("author_id")
+  content     String
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  task        Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  author      User         @relation(fields: [authorId], references: [id])
+  attachments Attachment[]
+
+  @@map("task_comments")
+}
+
+model Attachment {
+  id            String       @id @default(uuid())
+  requirementId String?      @map("requirement_id")
+  commentId     String?      @map("comment_id")
+  taskId        String?      @map("task_id")
+  uploaderId    String       @map("uploader_id")
+  originalName  String       @map("original_name")
+  storedPath    String       @map("stored_path")
+  mimeType      String       @map("mime_type")
+  sizeBytes     Int          @map("size_bytes")
+  isImage       Boolean      @default(false) @map("is_image")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  requirement   Requirement? @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  comment       TaskComment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  task          Task?        @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  uploader      User         @relation(fields: [uploaderId], references: [id])
+
+  @@map("attachments")
+}
+
+model TaskAuditLog {
+  id        String   @id @default(uuid())
+  taskId    String   @map("task_id")
+  actorId   String   @map("actor_id")
+  action    String
+  changes   Json
+  summary   String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor     User     @relation(fields: [actorId], references: [id])
+
+  @@index([taskId, createdAt])
+  @@map("task_audit_logs")
+}
