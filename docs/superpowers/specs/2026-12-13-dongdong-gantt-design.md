@@ -31,7 +31,12 @@
 6. **评论支持直接粘贴图片与附件 + Docker 持久化可迁移**：
    - 评论框支持 `Ctrl+V` 直接粘贴截图、拖拽上传文件、图片灯箱放大预览与附件下载。
    - PostgreSQL 数据与上传附件均挂载宿主机持久化目录，结合 `Prisma Migrate` 版本化迁移与一键备份/恢复脚本，保障多次迭代升级零丢数。
-7. **全量历史数据永久留存与随时回溯查阅**：
+7. **联调测试 Bug 提报与验证闭环（全员可提、验证防漏关）**：
+   - 在 `tasks` 统一模型上支持 **`任务 (TASK)`** 与 **`缺陷 (BUG)`** 两种类型，项目工作区新增独立 **`Bug 缺陷`** 视图，同时 Bug 自动同步进入指派人的滴答清单（「今天 / 我负责的」）并带红色 `BUG · P0~P3` 标识。
+   - **全员均可极速提 Bug**：联调与验收期间，所有登录成员（含 PM、产品、UI、前后端、小组员）均可一键提交 Bug，**支持在描述区直接 `Ctrl+V` 粘贴报错截图/日志附件**，指定严重程度（`P0 致命 / P1 严重 / P2 一般 / P3 建议`）、归属领域、修复人及关联的需求或开发任务。
+   - **待回归验证防误关闭环**：Bug 流转为 `待修复 (TODO) → 修复中 (IN_PROGRESS) → 待回归验证 (PENDING_VERIFY) → 已关闭 (DONE)`；普通修复人修完后提交为「待回归验证」，由 **Bug 提交人、项目经理、产品经理或对应领域负责人**验证关闭或一键「打回重开（记录 `reopenCount` 与变更日志）」。
+   - **工时与历史留存**：修复 Bug 登记的实际耗时自动汇总入个人与项目总工时，关闭后的 Bug 永久留存为历史缺陷档案。
+8. **全量历史数据永久留存与随时回溯查阅**：
    - 所有项目、需求与执行任务在完成（`DONE` / `COMPLETED`）或结项归档（`ARCHIVED`）后**永久保留完整历史数据**（含实际工时、甘特排期轨迹、评论流、粘贴图片/文件附件及 `task_audit_logs` 全量操作日志）。
    - 数据层采用软删除/归档保护（`archived_at` / `deleted_at`），严禁物理抹除历史业务记录；已归档项目自动进入**历史只读保护态**（防误改历史台账，仅 PM/管理员可解封）。
    - 前端提供专门的历史回溯入口：左侧导航内置「已结项/历史项目」折叠区，项目内「需求池」与「任务清单」均支持 **`进行中 / 已完成历史 / 全部`** 筛选、按关键词与时间跨度检索历史需求/任务，以及个人「历史完成档案」回查。
@@ -61,10 +66,12 @@
 | 新建/编辑/删除/指派/排期/估时 `联调 (INTEGRATION)` 任务 | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ |
 | 新建/编辑/删除/指派/排期/估时 `通用 (GENERAL)` 任务 | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | 更新**指派给自己**任务的状态、进度、实际耗时、子任务勾选 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 提交联调/测试 **Bug 缺陷**（不限领域，支持贴图/附件与关联需求） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 回归验证关闭 / 打回重开 **Bug**（PM、产品、领域负责人或该 Bug 提交人） | ✅ | ✅ | 本领域/自提 | 本领域/自提 | 本领域/自提 | 仅自提 |
 | 在任意项目任务下发表评论、粘贴截图与上传附件 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 管理个人收集箱（私密待办；有对应领域权限时可转入项目） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-> **字段级写保护约束**：当用户仅因 `task.assigneeId === currentUser.id` 获得执行人编辑权（而无对应领域的负责人/PM 权限）时，后端仅允许其修改 `status`、`progress`、`actualHours` 及子任务完成态；若请求体试图修改 `title`、`domain`、`assigneeId`、`startDate`、`endDate`、`estimatedHours` 或依赖关系，后端直接返回 `403 Forbidden`。
+> **字段级写保护约束**：当用户仅因 `task.assigneeId === currentUser.id` 获得执行人编辑权（而无对应领域的负责人/PM 权限）时，后端仅允许其修改 `status`、`progress`、`actualHours` 及子任务完成态（且若为 `BUG` 类型，普通执行人不可直接流转到 `DONE`，最高只能提交到 `PENDING_VERIFY` 待回归验证）；若请求体试图修改 `title`、`domain`、`assigneeId`、`startDate`、`endDate`、`estimatedHours` 或依赖关系，后端直接返回 `403 Forbidden`。
 
 ---
 
@@ -77,8 +84,8 @@
   - 6 大任务领域采用独立柔和 Tonal Chip 配色（产品紫、UI 粉、前端蓝、后端绿、联调橙、通用灰）。
   - 所有日期、工时、百分比、偏差统一启用 `font-variant-numeric: tabular-nums`。
 - **响应式断点**：
-  - **PC 端（`>= 1024px`）**：左侧可折叠 Navigation Drawer（248px）+ 中间主工作区（**需求池** / 任务清单 / 项目甘特图 / 工时统计 / 成员设置）+ 右侧任务或需求详情抽屉（380px）。
-  - **平板/移动端（`< 1024px`）**：顶部精简 AppBar + 底部 4 入口 M3 Navigation Bar（`今日` / `项目`（内含需求池与阶段任务切换） / `甘特` / `我的`）+ 右下角角色感知 FAB + M3 Modal Bottom Sheet 抽屉。
+  - **PC 端（`>= 1024px`）**：左侧可折叠 Navigation Drawer（248px）+ 中间主工作区（**需求池** / 任务清单 / 项目甘特图 / **Bug 缺陷** / 工时统计 / 成员设置）+ 右侧任务/Bug/需求详情抽屉（380px）。
+  - **平板/移动端（`< 1024px`）**：顶部精简 AppBar + 底部 4 入口 M3 Navigation Bar（`今日` / `项目`（内含需求池、阶段任务与 Bug 缺陷切换） / `甘特` / `我的`）+ 右下角角色感知 FAB（支持快速新建任务或提 Bug）+ M3 Modal Bottom Sheet 抽屉。
 - **核心前端单元**：
   - `useProjectPermissions(project)`：统一输出当前用户在目标项目的细粒度能力布尔值（含 `canManageRequirements`），驱动表单只读态与权限提示 Tooltip。
   - `RequirementsBoard`：项目需求池列表/卡片视图，展示每个需求的提出人、状态、验收标准/附件、自动聚合的关联任务完成度与需求总工时，支持一键「+ 拆解关联任务」、切换查看「进行中 / 已上线历史需求 / 全部」与关键词历史搜索。
@@ -115,9 +122,12 @@
    - `GET /api/projects/:id/requirements`：全员可读，返回需求列表及每个需求自动聚合的关联任务数量、平均进度、总预计工时与总实际工时。
    - `GET /api/requirements/:reqId`：查询单个需求详情、附件及关联的全部执行任务列表。
    - `POST /api/projects/:id/requirements`、`PATCH /api/requirements/:reqId`、`DELETE /api/requirements/:reqId`：通过 `PermissionService.canManageRequirements` 校验，仅允许本项目的 `PM`、`PRODUCT`（产品经理）或系统管理员操作；`DELETE` 采用软删除（记录 `deleted_at`），已完成需求记录 `completed_at` 永久保留历史关联与台账。
-7. **`TasksModule`**：
-   - `GET /api/tasks`：支持视图查询（`scope=inbox|today|next7days|my|history|project`）及按**关联需求（`requirementId`）**、领域、负责人、状态（含 `DONE` 已完成历史）、关键词全文检索与完成日期区间筛选；严格保证 `inbox` 任务仅返回 `creatorId === user.id` 且仅过滤 `deleted_at IS NULL`。
-   - `POST /api/tasks`、`PATCH /api/tasks/:id`、`DELETE /api/tasks/:id`：支持传入或修改 `requirementId`（校验该需求属于同一 `projectId`），通过 `PermissionService` 校验领域与字段级权限；`DELETE` 采用软删除（记录 `deleted_at`），已完成任务永久保留 `completed_at` 与历史数据；每次关键字段变更在同一数据库事务内自动写入 `task_audit_logs`。
+7. **`TasksModule`（统一支撑研发任务与联调测试 Bug）**：
+   - `GET /api/tasks`：支持视图查询（`scope=inbox|today|next7days|my|history|project`）及按**任务类型（`kind=TASK|BUG`）**、严重程度（`severity`）、**关联需求（`requirementId`）**、领域、负责人、状态（含 `PENDING_VERIFY` 待回归验证与 `DONE` 已完成历史）、关键词全文检索与完成日期区间筛选；严格保证 `inbox` 任务仅返回 `creatorId === user.id` 且仅过滤 `deleted_at IS NULL`。
+   - `POST /api/tasks`、`PATCH /api/tasks/:id`、`DELETE /api/tasks/:id`：
+     - 当 `kind === 'BUG'` 时，允许任意已审核登录成员提交（支持携带贴图附件 ID、`severity`、`requirementId`、`relatedTaskId` 与指派修复人）；
+     - 校验领域与字段级权限；当 Bug 由 `PENDING_VERIFY` 打回 `IN_PROGRESS` 时自动递增 `reopenCount`；
+     - `DELETE` 采用软删除（记录 `deleted_at`），已完成任务与已关闭 Bug 永久保留 `completed_at` 与历史数据；每次关键字段变更在同一数据库事务内自动写入 `task_audit_logs`。
    - `POST / PATCH / DELETE /api/tasks/:id/subtasks/...`：子任务增删改与勾选。
    - `PUT /api/tasks/:id/dependencies`：更新任务前置依赖列表（支持 `FS` / `SS` / `FF` / `SF` 与 `lagDays`），内置有向无环图（DFS）防循环依赖检测。
 8. **`CommentsModule` & `UploadsModule`**：
@@ -159,8 +169,10 @@ erDiagram
 - `PhaseStatus`：`NOT_STARTED` | `IN_PROGRESS` | `COMPLETED`
 - `RequirementStatus`：`DRAFT` | `APPROVED` | `IN_DEV` | `ACCEPTANCE` | `DONE` | `REJECTED`
 - `TaskDomain`：`PRODUCT` | `UI` | `FRONTEND` | `BACKEND` | `INTEGRATION` | `GENERAL`
+- `TaskKind`：`TASK` | `BUG`
+- `BugSeverity`：`P0` | `P1` | `P2` | `P3`
 - `TaskPriority`：`NONE` | `LOW` | `MEDIUM` | `HIGH`
-- `TaskStatus`：`TODO` | `IN_PROGRESS` | `DONE` | `BLOCKED`
+- `TaskStatus`：`TODO` | `IN_PROGRESS` | `PENDING_VERIFY` | `DONE` | `BLOCKED`
 - `DependencyType`：`FS` | `SS` | `FF` | `SF`
 
 ### 5.2 核心数据表清单
@@ -171,7 +183,7 @@ erDiagram
 5. **`project_phases`**（合同项目 5 阶段）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `step_order (Int 1..5)`, `name`, `start_date (Date)`, `end_date (Date)`, `status (PhaseStatus)`, `remark`；唯一索引 `(project_id, step_order)`。
 6. **`project_milestones`**（非合同项目时间节点）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `name`, `target_date (Date)`, `status (PhaseStatus)`, `sort_order (Int)`, `remark`。
 7. **`requirements`**（项目业务需求表）：`id (UUID PK)`, `project_id (FK projects, Cascade)`, `code (项目内可读编号如 REQ-01)`, `title`, `description (Markdown 需求说明与验收标准)`, `external_url (原型/文档链接?)`, `priority (TaskPriority)`, `status (RequirementStatus)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `target_date (Date?)`, `completed_at (Timestamp?)`, `deleted_at (Timestamp?)`, `creator_id (FK users)`, `created_at`, `updated_at`；索引 `(project_id, status)`。
-8. **`tasks`**：`id (UUID PK)`, `project_id (FK projects?, null 表示个人收集箱)`, `requirement_id (FK requirements?, onDelete: SetNull, 关联业务需求)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `title`, `description`, `domain (TaskDomain)`, `priority (TaskPriority)`, `status (TaskStatus)`, `progress (Int 0..100)`, `start_date (Date?)`, `end_date (Date?)`, `estimated_hours (Decimal(8,1) default 0)`, `actual_hours (Decimal(8,1) default 0)`, `assignee_id (FK users?)`, `creator_id (FK users)`, `sort_order (Int)`, `completed_at (Timestamp?)`, `deleted_at (Timestamp?)`, `created_at`, `updated_at`；索引 `(project_id, phase_id)`、`(project_id, requirement_id)`、`assignee_id`、`end_date`、`completed_at`。
+8. **`tasks`（研发任务 + 联调测试 Bug 统一表）**：`id (UUID PK)`, `project_id (FK projects?, null 表示个人收集箱)`, `kind (TaskKind default 'TASK')`, `severity (BugSeverity?, 仅 BUG 使用)`, `reopen_count (Int default 0)`, `requirement_id (FK requirements?, onDelete: SetNull, 关联业务需求)`, `related_task_id (FK tasks?, onDelete: SetNull, Bug 关联的研发任务)`, `phase_id (FK project_phases?)`, `milestone_id (FK project_milestones?)`, `title`, `description`, `domain (TaskDomain)`, `priority (TaskPriority)`, `status (TaskStatus)`, `progress (Int 0..100)`, `start_date (Date?)`, `end_date (Date?)`, `estimated_hours (Decimal(8,1) default 0)`, `actual_hours (Decimal(8,1) default 0)`, `assignee_id (FK users?)`, `creator_id (FK users, Bug 场景下即报告人)`, `sort_order (Int)`, `completed_at (Timestamp?)`, `deleted_at (Timestamp?)`, `created_at`, `updated_at`；索引 `(project_id, kind, status)`、`(project_id, phase_id)`、`(project_id, requirement_id)`、`assignee_id`、`end_date`、`completed_at`。
 9. **`subtasks`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `title`, `is_done (Boolean)`, `sort_order (Int)`。
 10. **`task_dependencies`**：`id (UUID PK)`, `predecessor_id (FK tasks, Cascade)`, `successor_id (FK tasks, Cascade)`, `type (DependencyType default 'FS')`, `lag_days (Int default 0)`；唯一索引 `(predecessor_id, successor_id)`。
 11. **`task_comments`**：`id (UUID PK)`, `task_id (FK tasks, Cascade)`, `author_id (FK users)`, `content (Text)`, `created_at`。
@@ -205,6 +217,6 @@ erDiagram
 
 ## 7. 测试与验收策略
 
-1. **后端单元测试**：针对 `PermissionService`（覆盖 6 种角色单选/多角色并集、PM+产品经理需求管理权限、联调领域双端共管、执行人字段级越权拦截）及甘特依赖防循环（DAG 环检测）编写完整单元测试。
-2. **后端接口集成验证**：验证首个管理员注册、普通用户待审核拦截、管理员审核通过登录、合同项目自动生成 5 阶段、需求池 CRUD 与任务关联需求（含需求维度进度与总工时自动聚合）、项目工时聚合计算（项目总计 / 我的工时 / 各人员与各领域工时）、评论图片/附件上传与变更日志落库。
+1. **后端单元测试**：针对 `PermissionService`（覆盖 6 种角色单选/多角色并集、PM+产品经理需求管理权限、联调领域双端共管、全员提 Bug 与验证防误关规则、执行人字段级越权拦截）及甘特依赖防循环（DAG 环检测）编写完整单元测试。
+2. **后端接口集成验证**：验证首个管理员注册、普通用户待审核拦截、管理员审核通过登录、合同项目自动生成 5 阶段、需求池 CRUD 与任务关联需求（含需求维度进度与总工时自动聚合）、联调 Bug 提报→待回归验证→打回/关闭闭环、项目工时聚合计算（项目总计 / 我的工时 / 各人员与各领域工时）、评论图片/附件上传与变更日志落库。
 3. **前端与 Docker 端到端构建验证**：验证 TypeScript 类型检查、Vite 生产构建、`docker compose up -d --build` 容器健康启动及重启容器后的数据持久化保留。
