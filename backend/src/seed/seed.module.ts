@@ -162,7 +162,7 @@ export class SeedService implements OnApplicationBootstrap {
         data: {
           projectId: p1.id, iterationId: it2.id, code: 'REQ-02',
           title: '多角色工作台、长周期甘特图与工时透视',
-          description: '滴答清单式体验 + 跨年度甘特缩放 + 项目/个人/分工人员工时偏差对比。',
+          description: '轻量任务清单工作台 + 跨年度甘特缩放 + 项目/个人/分工人员工时偏差对比。',
           priority: 'HIGH', status: 'IN_DEV', phaseId: ph3.id,
           targetDate: toDateOnly('2026-12-10')!, creatorId: admin.id,
         },
@@ -215,7 +215,7 @@ export class SeedService implements OnApplicationBootstrap {
       const tFe = await this.prisma.task.create({
         data: {
           projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph3.id,
-          title: '前端滴答清单 + 长跨度甘特开发（与后端同步并行）', domain: 'FRONTEND', priority: 'HIGH',
+          title: '前端任务清单 + 长跨度甘特开发（与后端同步并行）', domain: 'FRONTEND', priority: 'HIGH',
           status: 'IN_PROGRESS', progress: 75, startDate: toDateOnly('2026-08-21'), endDate: toDateOnly('2026-12-18'),
           estimatedHours: 104, actualHours: 78, assigneeId: admin.id, creatorId: admin.id,
           subtasks: {

@@ -109,7 +109,7 @@ export const BugTrackerBoard: React.FC<Props> = ({
       setDescription('');
       setFiles([]);
       onChanged();
-      onNotify('Bug 已提交并自动同步至修复人的滴答待办');
+      onNotify('Bug 已提交并自动同步至修复人的待办清单');
     } catch (e: any) {
       onNotify(e.message);
     }

@@ -521,7 +521,7 @@ export const TaskListBoard: React.FC<Props> = ({
         </>
       )}
 
-      {/* Collapsible Historical Completed Tasks Archive (TickTick style) */}
+      {/* Collapsible Historical Completed Tasks Archive */}
       {(!project || project.type === 'NON_CONTRACT') && completedTasks.length > 0 && (
         <Paper sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
           <Box

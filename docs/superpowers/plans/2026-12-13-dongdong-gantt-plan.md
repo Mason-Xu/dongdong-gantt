@@ -4,7 +4,7 @@
 
 **Goal:** 构建一套支持 PC + 移动端响应式（Google Material Design 3 规范）、具备审核/邀请制登录、项目内 6 角色并集权限、多次迭代与需求池关联、半年～一年以上长跨度甘特图（含串行/并行/联调连线）、联调 Bug 验证闭环、个人/分工人员工时透视、评论粘贴截图/附件、历史数据永久留存以及 Docker 一键持久化部署与可迁移升级的全栈 Web 系统。
 
-**Architecture:** 采用前后端分离单仓库（Monorepo）架构：`backend/` 基于 NestJS + Prisma + PostgreSQL 16 实现 RESTful API、多角色并集字段级 RBAC 权限引擎、DAG 防环依赖校验与本地持久化附件存储；`frontend/` 基于 React 18 + TypeScript + Vite + MUI v6（定制 Google M3 Token）实现 PC 三栏滴答工作台与移动端底部导航 + Bottom Sheet 双端自适应界面；根目录通过 `docker-compose.yml` 与 `scripts/` 提供一键部署、`prisma migrate deploy` 自动无损迁移及 `pg_dump` + 附件打包备份/恢复能力。
+**Architecture:** 采用前后端分离单仓库（Monorepo）架构：`backend/` 基于 NestJS + Prisma + PostgreSQL 16 实现 RESTful API、多角色并集字段级 RBAC 权限引擎、DAG 防环依赖校验与本地持久化附件存储；`frontend/` 基于 React 18 + TypeScript + Vite + MUI v6（定制 Google M3 Token）实现 PC 三栏任务清单工作台与移动端底部导航 + Bottom Sheet 双端自适应界面；根目录通过 `docker-compose.yml` 与 `scripts/` 提供一键部署、`prisma migrate deploy` 自动无损迁移及 `pg_dump` + 附件打包备份/恢复能力。
 
 **Tech Stack:** TypeScript 5, React 18, Vite 5, Material UI (MUI v6 M3 Theme), Day.js, html-to-image, NestJS 10, Prisma 5, PostgreSQL 16, JWT + bcrypt, Multer, Jest, Docker & Docker Compose, Nginx.
 
@@ -40,11 +40,11 @@
 - `frontend/src/context/AuthContext.tsx` — 登录态、当前用户信息与角色刷新上下文
 - `frontend/src/hooks/useProjectPermissions.ts` — 前端多角色并集与归档只读权限计算 Hook
 - `frontend/src/pages/AuthPage.tsx` — 登录 / 邀请或审核制注册 / 待审核提示页
-- `frontend/src/components/layout/AppShell.tsx` — PC 滴答三栏 Drawer + 移动端底部 4 Tab Navigation Bar 自适应布局与历史归档项目折叠导航
+- `frontend/src/components/layout/AppShell.tsx` — PC 三栏清单 Drawer + 移动端底部 4 Tab Navigation Bar 自适应布局与历史归档项目折叠导航
 - `frontend/src/components/project/IterationSelector.tsx` — 全局迭代切换器与新建/编辑迭代弹窗
 - `frontend/src/components/project/HoursSummaryStrip.tsx` — 项目总用时 + 我在本项目的用时 + 各分工人员/职能领域工时一览条（支持折叠与点击筛选）
 - `frontend/src/components/project/RequirementsBoard.tsx` — 项目需求池（按迭代分组、聚合进度/工时、一键拆解关联任务、历史已完成需求检索）
-- `frontend/src/components/project/TaskListBoard.tsx` — 滴答风格清单（合同 5 阶段编辑 / 非合同里程碑 + 底部已完成历史折叠区）
+- `frontend/src/components/project/TaskListBoard.tsx` — 轻量任务清单（合同 5 阶段编辑 / 非合同里程碑 + 底部已完成历史折叠区）
 - `frontend/src/components/gantt/LongSpanGantt.tsx` — PC 长跨度甘特图（`日/周/月/季/全览`、`按阶段/按迭代/按需求` 分组、双层粘性表头、阶段折叠、窄条外部标签、`FS/SS/FF` 连线、拖拽改期、导出高清 PNG）
 - `frontend/src/components/gantt/MobileDualGantt.tsx` — 移动端双模式甘特（竖向全周期比例路线图 + 横向可隐藏左列的宽屏甘特轴）
 - `frontend/src/components/project/BugTrackerBoard.tsx` — 联调测试 Bug 缺陷面板（全员贴图提 Bug、P0~P3 筛选、待回归验证 / 验证关闭 / 打回重开闭环）
