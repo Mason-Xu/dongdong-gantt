@@ -36,6 +36,7 @@ import { ProjectMembersDialog } from '../components/project/ProjectMembersDialog
 import { ProjectStatsPanel } from '../components/project/ProjectStatsPanel';
 import { RequirementsBoard } from '../components/project/RequirementsBoard';
 import { TaskListBoard } from '../components/project/TaskListBoard';
+import { WeeklyReportPanel } from '../components/report/WeeklyReportPanel';
 import { TaskDetailDrawer } from '../components/task/TaskDetailDrawer';
 import { useAuth } from '../context/AuthContext';
 import { useProjectPermissions } from '../hooks/useProjectPermissions';
@@ -51,7 +52,7 @@ import {
   UserInfo,
 } from '../types/models';
 
-type NavKey = 'inbox' | 'today' | 'next7days' | 'my' | 'history' | `proj:${string}`;
+type NavKey = 'inbox' | 'today' | 'next7days' | 'my' | 'history' | 'weekly' | `proj:${string}`;
 type ProjectViewTab = 'reqs' | 'list' | 'gantt' | 'bugs' | 'stats';
 
 export const MainWorkspacePage: React.FC = () => {
@@ -179,6 +180,10 @@ export const MainWorkspacePage: React.FC = () => {
       setProjects((prev) =>
         prev.map((p) => (p.id === activeProjectId ? { ...freshProj, iterations: iters } : p)),
       );
+    } else if (nav === 'weekly') {
+      setTasks([]);
+      setRequirements([]);
+      setHoursSummary(null);
     } else {
       const qs = new URLSearchParams({
         scope: nav,
@@ -380,6 +385,7 @@ export const MainWorkspacePage: React.FC = () => {
                 { key: 'today' as NavKey, label: '📅 今天 & 逾期预警' },
                 { key: 'next7days' as NavKey, label: '🗓 最近 7 天排期' },
                 { key: 'my' as NavKey, label: '👤 我负责的任务/Bug' },
+                { key: 'weekly' as NavKey, label: '📝 本周工作周报' },
                 { key: 'history' as NavKey, label: '🏛 已完成历史台账' },
               ].map((item) => (
                 <ListItemButton
@@ -549,6 +555,9 @@ export const MainWorkspacePage: React.FC = () => {
                   </Typography>
                 </Box>
               </Box>
+              <Button variant="outlined" sx={{ bgcolor: '#fff' }} onClick={() => { setNav('weekly'); setMobileTab('today'); }}>
+                📝 一键生成本周工作周报
+              </Button>
               <Button variant="outlined" sx={{ bgcolor: '#fff' }} onClick={() => { setNav('inbox'); setMobileTab('today'); }}>
                 📥 查看个人收集箱（私密待办）
               </Button>
@@ -611,6 +620,7 @@ export const MainWorkspacePage: React.FC = () => {
                             today: '📅 今天 & 逾期预警',
                             next7days: '🗓 最近 7 天排期',
                             my: '👤 我负责的任务与 Bug',
+                            weekly: '📝 工作周报一键总结（个人 / 团队）',
                             history: '🏛 已完成历史数据台账',
                           }[nav as string]}
                     </Typography>
@@ -750,7 +760,7 @@ export const MainWorkspacePage: React.FC = () => {
                       />
                     )}
 
-                    {(!activeProject || (projView !== 'reqs' && projView !== 'stats')) && (
+                    {(!activeProject && nav !== 'weekly' || (activeProject && projView !== 'reqs' && projView !== 'stats')) && (
                       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.7, flexWrap: 'wrap' }}>
                           {(['ALL', 'PRODUCT', 'UI', 'FRONTEND', 'BACKEND', 'INTEGRATION', 'GENERAL'] as const).map(
@@ -833,7 +843,9 @@ export const MainWorkspacePage: React.FC = () => {
 
               {/* Scrollable Main View Content */}
               <Box sx={{ flex: { xs: 'none', md: 1 }, overflow: { xs: 'visible', md: 'auto' }, p: { xs: 1.2, md: 2.2 }, pb: { xs: 12, md: 4 } }}>
-                {!activeProject ? (
+                {nav === 'weekly' ? (
+                  <WeeklyReportPanel projects={projects} onNotify={setToastMsg} />
+                ) : !activeProject ? (
                   <TaskListBoard
                     project={null}
                     tasks={devAndBugTasks}
