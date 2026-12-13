@@ -1,0 +1,293 @@
+import React, { useState } from 'react';
+import { Box, Button, Chip, Paper, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { DOMAIN_STYLE } from '../../theme/m3Theme';
+import { ProjectInfo, TaskInfo } from '../../types/models';
+
+interface Props {
+  project: ProjectInfo;
+  tasks: TaskInfo[];
+  onSelectTask: (t: TaskInfo) => void;
+}
+
+function parseD(s: string): Date {
+  const [y, m, d] = s.slice(0, 10).split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function fmtD(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function diffDays(a: string, b: string): number {
+  return Math.round((parseD(b).getTime() - parseD(a).getTime()) / 86400000);
+}
+
+export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask }) => {
+  const [mode, setMode] = useState<'roadmap' | 'axis'>('roadmap');
+  const [zoom, setZoom] = useState<'week' | 'month' | 'quarter' | 'fit'>('month');
+  const [wideAxis, setWideAxis] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const scheduled = tasks.filter((t) => Boolean(t.startDate && t.endDate));
+  const totalProjectDays = Math.max(1, diffDays(project.startDate, project.endDate) + 1);
+  const todayPct = Math.max(0, Math.min(100, (diffDays(project.startDate, todayStr) / totalProjectDays) * 100));
+
+  const groups =
+    project.type === 'CONTRACT'
+      ? project.phases.map((ph) => ({
+          id: ph.id,
+          title: `${ph.stepOrder}. ${ph.name}`,
+          start: ph.startDate,
+          end: ph.endDate,
+          items: scheduled.filter((t) => t.phaseId === ph.id),
+        }))
+      : project.iterations.map((it) => ({
+          id: it.id,
+          title: it.name,
+          start: it.startDate,
+          end: it.endDate,
+          items: scheduled.filter((t) => t.iterationId === it.id),
+        }));
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.2 }}>
+      <ToggleButtonGroup
+        fullWidth
+        size="small"
+        exclusive
+        value={mode}
+        onChange={(_, v) => v && setMode(v)}
+        sx={{ bgcolor: '#fff' }}
+      >
+        <ToggleButton value="roadmap">竖向路线图 (长周期推荐)</ToggleButton>
+        <ToggleButton value="axis">横向宽屏甘特轴</ToggleButton>
+      </ToggleButtonGroup>
+
+      {mode === 'roadmap' ? (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.2 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 0.5 }} className="tnum">
+            <Typography variant="caption" color="text.secondary">
+              全周期：{project.startDate} ~ {project.endDate}（{totalProjectDays}天）
+            </Typography>
+            <Typography variant="caption" color="error.main" fontWeight={700}>
+              红线 = 今日
+            </Typography>
+          </Box>
+
+          {groups.map((g, idx) => {
+            const isOpen = openGroups[g.id] ?? idx === 0;
+            const leftPct = Math.max(0, (diffDays(project.startDate, g.start) / totalProjectDays) * 100);
+            const widthPct = Math.max(4, ((diffDays(g.start, g.end) + 1) / totalProjectDays) * 100);
+            const avg = g.items.length
+              ? Math.round(g.items.reduce((s, t) => s + t.progress, 0) / g.items.length)
+              : 0;
+            const gEst = g.items.reduce((s, t) => s + t.estimatedHours, 0);
+            const gAct = g.items.reduce((s, t) => s + t.actualHours, 0);
+
+            return (
+              <Paper key={g.id} sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
+                <Box
+                  onClick={() => setOpenGroups((prev) => ({ ...prev, [g.id]: !isOpen }))}
+                  sx={{ p: 1.4, cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 0.8 }}
+                >
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Typography variant="body2" fontWeight={700}>
+                      {g.title}
+                    </Typography>
+                    <Typography variant="caption" color="primary.main" fontWeight={700} className="tnum">
+                      {avg}% {isOpen ? '▲' : '▼'}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between' }} className="tnum">
+                    <Typography variant="caption" color="text.secondary">
+                      {g.start.slice(2)} ~ {g.end.slice(2)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {g.items.length}项 · 估{gEst}h / 实{gAct}h
+                    </Typography>
+                  </Box>
+                  <Box sx={{ height: 8, bgcolor: '#e9eef6', borderRadius: 99, position: 'relative', overflow: 'hidden' }}>
+                    <Box
+                      sx={{
+                        position: 'absolute',
+                        left: `${leftPct}%`,
+                        width: `${widthPct}%`,
+                        top: 0,
+                        bottom: 0,
+                        bgcolor: '#a8c7fa',
+                        borderRadius: 99,
+                      }}
+                    >
+                      <Box sx={{ width: `${avg}%`, height: '100%', bgcolor: 'primary.main', borderRadius: 99 }} />
+                    </Box>
+                    <Box sx={{ position: 'absolute', left: `${todayPct}%`, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main' }} />
+                  </Box>
+                </Box>
+
+                {isOpen && g.items.length > 0 && (
+                  <Box sx={{ p: 1.2, bgcolor: '#fafcff', borderTop: '1px solid #eef2f6', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    {g.items.map((t) => {
+                      const tl = Math.max(0, (diffDays(project.startDate, t.startDate!) / totalProjectDays) * 100);
+                      const tw = Math.max(4, ((diffDays(t.startDate!, t.endDate!) + 1) / totalProjectDays) * 100);
+                      const dom = DOMAIN_STYLE[t.domain] || DOMAIN_STYLE.GENERAL;
+                      const overdue = t.status !== 'DONE' && t.endDate! < todayStr;
+                      return (
+                        <Box
+                          key={t.id}
+                          onClick={() => onSelectTask(t)}
+                          sx={{ p: 1, bgcolor: '#fff', border: '1px solid #e4ebf3', borderRadius: 2 }}
+                        >
+                          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+                            <Typography variant="caption" fontWeight={700} noWrap>
+                              {t.title}
+                            </Typography>
+                            <Chip size="small" label={dom.label} sx={{ height: 18, fontSize: 10, bgcolor: dom.bg, color: dom.fg }} />
+                          </Box>
+                          <Box sx={{ display: 'flex', justifyContent: 'space-between', my: 0.4 }} className="tnum">
+                            <Typography variant="caption" color="text.secondary">
+                              {t.assignee?.displayName || '未指派'} · {t.startDate!.slice(5)}~{t.endDate!.slice(5)}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              估{t.estimatedHours}h / 实{t.actualHours}h
+                            </Typography>
+                          </Box>
+                          <Box sx={{ height: 6, bgcolor: '#e9eef6', borderRadius: 99, position: 'relative', overflow: 'hidden' }}>
+                            <Box
+                              sx={{
+                                position: 'absolute',
+                                left: `${tl}%`,
+                                width: `${tw}%`,
+                                top: 0,
+                                bottom: 0,
+                                bgcolor: t.status === 'DONE' ? 'success.main' : overdue ? 'error.main' : 'primary.main',
+                                borderRadius: 99,
+                              }}
+                            />
+                            <Box sx={{ position: 'absolute', left: `${todayPct}%`, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main' }} />
+                          </Box>
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                )}
+              </Paper>
+            );
+          })}
+        </Box>
+      ) : (
+        /* Horizontal Compact Axis Mode */
+        (() => {
+          const sD = parseD(project.startDate);
+          const eD = parseD(project.endDate);
+          const padS = new Date(sD.getFullYear(), sD.getMonth(), 1);
+          const padE = new Date(eD.getFullYear(), eD.getMonth() + 1, 0);
+          const origin = fmtD(padS);
+          const days = Math.max(14, diffDays(origin, fmtD(padE)) + 1);
+          const avail = wideAxis ? 340 : 220;
+          const px =
+            zoom === 'week' ? 8 : zoom === 'month' ? 2.6 : zoom === 'quarter' ? 1.5 : Math.max(0.95, avail / days);
+          const totalW = Math.ceil(days * px);
+          const todayX = (diffDays(origin, todayStr) + 0.5) * px;
+
+          const months: Array<{ x: number; w: number; text: string }> = [];
+          let cur = new Date(padS);
+          while (cur <= padE) {
+            const ms = new Date(cur.getFullYear(), cur.getMonth(), 1);
+            const me = new Date(cur.getFullYear(), cur.getMonth() + 1, 0);
+            months.push({
+              x: diffDays(origin, fmtD(ms)) * px,
+              w: (diffDays(fmtD(ms), fmtD(me)) + 1) * px,
+              text: `${cur.getFullYear() % 100}/${cur.getMonth() + 1}月`,
+            });
+            cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
+          }
+
+          return (
+            <Paper sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
+              <Box sx={{ p: 1, bgcolor: '#f0f4f9', display: 'flex', justifyContent: 'space-between', gap: 0.5 }}>
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={zoom}
+                  onChange={(_, v) => v && setZoom(v)}
+                  sx={{ bgcolor: '#fff', '& .MuiToggleButton-root': { py: 0.2, px: 1, fontSize: 11 } }}
+                >
+                  <ToggleButton value="week">周</ToggleButton>
+                  <ToggleButton value="month">月</ToggleButton>
+                  <ToggleButton value="quarter">季</ToggleButton>
+                  <ToggleButton value="fit">全览</ToggleButton>
+                </ToggleButtonGroup>
+                <Button size="small" variant="outlined" sx={{ bgcolor: '#fff', fontSize: 11, py: 0.2 }} onClick={() => setWideAxis((w) => !w)}>
+                  {wideAxis ? '显示名称列' : '宽屏轴'}
+                </Button>
+              </Box>
+
+              <Box sx={{ display: 'flex', overflowX: 'auto' }}>
+                {!wideAxis && (
+                  <Box sx={{ width: 116, flexShrink: 0, borderRight: '1px solid', borderColor: 'divider', position: 'sticky', left: 0, bgcolor: '#fff', zIndex: 3 }}>
+                    <Box sx={{ height: 28, px: 1, display: 'flex', alignItems: 'center', fontSize: 11, fontWeight: 700, bgcolor: '#f0f4f9', borderBottom: '1px solid', borderColor: 'divider' }}>
+                      任务
+                    </Box>
+                    {scheduled.map((t) => (
+                      <Box key={t.id} onClick={() => onSelectTask(t)} sx={{ height: 34, px: 0.8, display: 'flex', alignItems: 'center', fontSize: 11, borderBottom: '1px solid #f1f4f8' }}>
+                        <Typography variant="caption" noWrap>
+                          {t.title}
+                        </Typography>
+                      </Box>
+                    ))}
+                  </Box>
+                )}
+
+                <Box sx={{ minWidth: totalW, position: 'relative' }}>
+                  <Box sx={{ height: 28, position: 'relative', bgcolor: '#f0f4f9', borderBottom: '1px solid', borderColor: 'divider' }}>
+                    {months.map((m, i) => (
+                      <Box key={i} sx={{ position: 'absolute', left: m.x, width: m.w, top: 0, bottom: 0, borderRight: '1px solid #d7dfe9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10 }}>
+                        {m.text}
+                      </Box>
+                    ))}
+                  </Box>
+                  <Box sx={{ position: 'relative' }}>
+                    <Box sx={{ position: 'absolute', left: todayX, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main', zIndex: 2 }} />
+                    {scheduled.map((t) => {
+                      const lx = diffDays(origin, t.startDate!) * px;
+                      const bw = Math.max(8, (diffDays(t.startDate!, t.endDate!) + 1) * px);
+                      const short = bw < 68;
+                      return (
+                        <Box key={t.id} sx={{ height: 34, borderBottom: '1px solid #f1f4f8', position: 'relative' }}>
+                          <Box
+                            onClick={() => onSelectTask(t)}
+                            sx={{
+                              position: 'absolute',
+                              left: lx,
+                              width: bw,
+                              top: 6,
+                              height: 22,
+                              borderRadius: 1.2,
+                              bgcolor: t.status === 'DONE' ? 'success.main' : 'primary.main',
+                              color: '#fff',
+                              px: 0.6,
+                              fontSize: 10,
+                              display: 'flex',
+                              alignItems: 'center',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            {!short && `${t.assignee?.displayName || ''}·${t.estimatedHours}h`}
+                          </Box>
+                          {short && (
+                            <Box onClick={() => onSelectTask(t)} sx={{ position: 'absolute', left: lx + bw + 4, top: 8, fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                              {t.title} ({t.estimatedHours}h)
+                            </Box>
+                          )}
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                </Box>
+              </Box>
+            </Paper>
+          );
+        })()
+      )}
+    </Box>
+  );
+};

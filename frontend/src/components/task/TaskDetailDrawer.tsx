@@ -1,0 +1,822 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  Dialog,
+  Drawer,
+  IconButton,
+  Link,
+  MenuItem,
+  Slider,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from '@mui/material';
+import { apiFetch, uploadAttachment } from '../../api/client';
+import {
+  BUG_STATUS_LABELS,
+  DOMAIN_STYLE,
+  SEVERITY_STYLE,
+  STATUS_LABELS,
+} from '../../theme/m3Theme';
+import {
+  AttachmentInfo,
+  DependencyType,
+  ProjectInfo,
+  RequirementInfo,
+  TaskAuditLogInfo,
+  TaskCommentInfo,
+  TaskDomain,
+  TaskInfo,
+  TaskStatus,
+  UserInfo,
+} from '../../types/models';
+
+interface Props {
+  task: TaskInfo | null;
+  project: ProjectInfo | null;
+  allProjectTasks: TaskInfo[];
+  requirements: RequirementInfo[];
+  users: UserInfo[];
+  canFullEdit: boolean;
+  canExecEdit: boolean;
+  canVerifyBug: boolean;
+  onClose: () => void;
+  onUpdated: () => void;
+  onNotify: (msg: string) => void;
+}
+
+const DEP_TYPE_LABELS: Record<DependencyType, string> = {
+  FS: '串行 (FS 完成后开始)',
+  SS: '同步并行 (SS 同步开始)',
+  FF: '联调汇合 (FF 同步收尾)',
+  SF: 'SF',
+};
+
+export const TaskDetailDrawer: React.FC<Props> = ({
+  task,
+  project,
+  allProjectTasks,
+  requirements,
+  users,
+  canFullEdit,
+  canExecEdit,
+  canVerifyBug,
+  onClose,
+  onUpdated,
+  onNotify,
+}) => {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+
+  const [tab, setTab] = useState<'comments' | 'logs'>('comments');
+  const [comments, setComments] = useState<TaskCommentInfo[]>([]);
+  const [logs, setLogs] = useState<TaskAuditLogInfo[]>([]);
+
+  const [newSubtask, setNewSubtask] = useState('');
+  const [depPredId, setDepPredId] = useState('');
+  const [depType, setDepType] = useState<DependencyType>('FS');
+
+  const [commentText, setCommentText] = useState('');
+  const [pendingFiles, setPendingFiles] = useState<AttachmentInfo[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+
+  const loadExtras = async (taskId: string) => {
+    const [c, l] = await Promise.all([
+      apiFetch<TaskCommentInfo[]>(`/tasks/${taskId}/comments`),
+      apiFetch<TaskAuditLogInfo[]>(`/tasks/${taskId}/audit-logs`),
+    ]);
+    setComments(c);
+    setLogs(l);
+  };
+
+  useEffect(() => {
+    if (task) {
+      loadExtras(task.id).catch(() => {});
+      setPendingFiles([]);
+      setCommentText('');
+    }
+  }, [task?.id, task?.updatedAt]);
+
+  if (!task) return null;
+
+  const patchTask = async (patch: Record<string, unknown>) => {
+    try {
+      await apiFetch(`/tasks/${task.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      onUpdated();
+      await loadExtras(task.id);
+    } catch (e: any) {
+      onNotify(e.message);
+    }
+  };
+
+  const handleAddSubtask = async () => {
+    if (!newSubtask.trim()) return;
+    try {
+      await apiFetch(`/tasks/${task.id}/subtasks`, {
+        method: 'POST',
+        body: JSON.stringify({ title: newSubtask.trim() }),
+      });
+      setNewSubtask('');
+      onUpdated();
+    } catch (e: any) {
+      onNotify(e.message);
+    }
+  };
+
+  const handleToggleSubtask = async (subId: string, isDone: boolean) => {
+    try {
+      await apiFetch(`/subtasks/${subId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isDone }),
+      });
+      onUpdated();
+    } catch (e: any) {
+      onNotify(e.message);
+    }
+  };
+
+  const handleAddDep = async () => {
+    if (!depPredId) return;
+    const next = [
+      ...task.predecessors.map((d) => ({ predecessorId: d.predecessorId, type: d.type, lagDays: d.lagDays })),
+      { predecessorId: depPredId, type: depType, lagDays: 0 },
+    ];
+    try {
+      await apiFetch(`/tasks/${task.id}/dependencies`, {
+        method: 'PUT',
+        body: JSON.stringify({ predecessors: next }),
+      });
+      setDepPredId('');
+      onUpdated();
+      await loadExtras(task.id);
+      onNotify('已添加上下游依赖连线');
+    } catch (e: any) {
+      onNotify(e.message);
+    }
+  };
+
+  const handleRemoveDep = async (predId: string) => {
+    const next = task.predecessors
+      .filter((d) => d.predecessorId !== predId)
+      .map((d) => ({ predecessorId: d.predecessorId, type: d.type, lagDays: d.lagDays }));
+    try {
+      await apiFetch(`/tasks/${task.id}/dependencies`, {
+        method: 'PUT',
+        body: JSON.stringify({ predecessors: next }),
+      });
+      onUpdated();
+      await loadExtras(task.id);
+    } catch (e: any) {
+      onNotify(e.message);
+    }
+  };
+
+  const handleUploadFiles = async (files: File[]) => {
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      const res: AttachmentInfo[] = [];
+      for (const f of files) {
+        res.push(await uploadAttachment(f));
+      }
+      setPendingFiles((prev) => [...prev, ...res]);
+      onNotify(`已粘贴/附加 ${res.length} 个文件`);
+    } catch (e: any) {
+      onNotify(e.message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSendComment = async () => {
+    if (!commentText.trim() && pendingFiles.length === 0) return;
+    try {
+      await apiFetch(`/tasks/${task.id}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          content: commentText.trim(),
+          attachmentIds: pendingFiles.map((f) => f.id),
+        }),
+      });
+      setCommentText('');
+      setPendingFiles([]);
+      await loadExtras(task.id);
+    } catch (e: any) {
+      onNotify(e.message);
+    }
+  };
+
+  const dom = DOMAIN_STYLE[task.domain] || DOMAIN_STYLE.GENERAL;
+  const variance = +(task.actualHours - task.estimatedHours).toFixed(1);
+  const statusMap = task.kind === 'BUG' ? BUG_STATUS_LABELS : STATUS_LABELS;
+  const availableStatusKeys =
+    task.kind === 'BUG' && !canVerifyBug
+      ? ['TODO', 'IN_PROGRESS', 'PENDING_VERIFY', 'BLOCKED']
+      : Object.keys(statusMap);
+
+  const content = (
+    <Box sx={{ width: isMobile ? '100%' : 400, display: 'flex', flexDirection: 'column', height: '100%' }}>
+      {/* Header */}
+      <Box
+        sx={{
+          px: 2,
+          py: 1.4,
+          borderBottom: '1px solid',
+          borderColor: 'divider',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          {task.kind === 'BUG' && (
+            <Chip
+              size="small"
+              label={`🐞 ${SEVERITY_STYLE[task.severity || 'P2']?.label}`}
+              sx={{
+                bgcolor: SEVERITY_STYLE[task.severity || 'P2']?.bg,
+                color: SEVERITY_STYLE[task.severity || 'P2']?.fg,
+              }}
+            />
+          )}
+          <Chip size="small" label={dom.label} sx={{ bgcolor: dom.bg, color: dom.fg }} />
+          {task.reopenCount > 0 && (
+            <Chip size="small" color="error" variant="outlined" label={`重开 ${task.reopenCount} 次`} />
+          )}
+        </Box>
+        <IconButton size="small" onClick={onClose}>
+          ✕
+        </IconButton>
+      </Box>
+
+      {/* Body */}
+      <Box sx={{ p: 2, overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 1.8 }}>
+        <Alert
+          severity={canFullEdit ? 'success' : canExecEdit ? 'warning' : 'info'}
+          sx={{ py: 0.2, fontSize: 12 }}
+        >
+          {canFullEdit
+            ? '完整编辑权限（可调整排期、估时、指派、依赖与进度）'
+            : canExecEdit
+              ? '执行人权限（可更新状态、进度、实际耗时与子任务）'
+              : `只读查看模式（需项目经理或${dom.label}负责人权限）`}
+        </Alert>
+
+        <TextField
+          label="标题"
+          size="small"
+          fullWidth
+          disabled={!canFullEdit}
+          defaultValue={task.title}
+          key={`title-${task.id}-${task.title}`}
+          onBlur={(e) => {
+            if (e.target.value.trim() && e.target.value.trim() !== task.title) {
+              patchTask({ title: e.target.value.trim() });
+            }
+          }}
+        />
+
+        {project && (
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.2 }}>
+            <TextField
+              select
+              label="所属迭代"
+              size="small"
+              disabled={!canFullEdit}
+              value={task.iterationId || ''}
+              onChange={(e) => patchTask({ iterationId: e.target.value || null })}
+            >
+              <MenuItem value="">未分配迭代</MenuItem>
+              {project.iterations.map((it) => (
+                <MenuItem key={it.id} value={it.id}>
+                  {it.name}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            <TextField
+              select
+              label="关联业务需求"
+              size="small"
+              disabled={!canFullEdit}
+              value={task.requirementId || ''}
+              onChange={(e) => patchTask({ requirementId: e.target.value || null })}
+            >
+              <MenuItem value="">无关联需求</MenuItem>
+              {requirements.map((r) => (
+                <MenuItem key={r.id} value={r.id}>
+                  [{r.code}] {r.title}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Box>
+        )}
+
+        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.2 }}>
+          <TextField
+            select
+            label="当前状态"
+            size="small"
+            disabled={!canExecEdit}
+            value={task.status}
+            onChange={(e) => patchTask({ status: e.target.value as TaskStatus })}
+          >
+            {availableStatusKeys.map((k) => (
+              <MenuItem key={k} value={k}>
+                {statusMap[k]}
+              </MenuItem>
+            ))}
+          </TextField>
+
+          <TextField
+            select
+            label="执行人"
+            size="small"
+            disabled={!canFullEdit}
+            value={task.assigneeId || ''}
+            onChange={(e) => patchTask({ assigneeId: e.target.value || null })}
+          >
+            <MenuItem value="">未指派</MenuItem>
+            {users.map((u) => (
+              <MenuItem key={u.id} value={u.id}>
+                {u.displayName}
+              </MenuItem>
+            ))}
+          </TextField>
+
+          <TextField
+            label="计划开始"
+            type="date"
+            size="small"
+            InputLabelProps={{ shrink: true }}
+            disabled={!canFullEdit}
+            value={task.startDate || ''}
+            onChange={(e) => patchTask({ startDate: e.target.value || null })}
+          />
+          <TextField
+            label="计划截止"
+            type="date"
+            size="small"
+            InputLabelProps={{ shrink: true }}
+            disabled={!canFullEdit}
+            value={task.endDate || ''}
+            onChange={(e) => patchTask({ endDate: e.target.value || null })}
+          />
+        </Box>
+
+        {project && (
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.2 }}>
+            <TextField
+              select
+              label="职能领域"
+              size="small"
+              disabled={!canFullEdit}
+              value={task.domain}
+              onChange={(e) => patchTask({ domain: e.target.value as TaskDomain })}
+            >
+              {Object.entries(DOMAIN_STYLE).map(([k, v]) => (
+                <MenuItem key={k} value={k}>
+                  {v.label}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            {project.type === 'CONTRACT' ? (
+              <TextField
+                select
+                label="所属阶段"
+                size="small"
+                disabled={!canFullEdit}
+                value={task.phaseId || ''}
+                onChange={(e) => patchTask({ phaseId: e.target.value || null })}
+              >
+                <MenuItem value="">未分配阶段</MenuItem>
+                {project.phases.map((ph) => (
+                  <MenuItem key={ph.id} value={ph.id}>
+                    {ph.stepOrder}. {ph.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            ) : (
+              <TextField
+                select
+                label="关联项目节点"
+                size="small"
+                disabled={!canFullEdit}
+                value={task.milestoneId || ''}
+                onChange={(e) => patchTask({ milestoneId: e.target.value || null })}
+              >
+                <MenuItem value="">无</MenuItem>
+                {project.milestones.map((ms) => (
+                  <MenuItem key={ms.id} value={ms.id}>
+                    {ms.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+          </Box>
+        )}
+
+        {/* Hours & Progress Card */}
+        <Box
+          className="tnum"
+          sx={{
+            p: 1.5,
+            borderRadius: 2.5,
+            bgcolor: '#f0f4f9',
+            border: '1px solid',
+            borderColor: 'divider',
+          }}
+        >
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+            <Typography variant="caption" fontWeight={700}>
+              任务估时与进度
+            </Typography>
+            <Typography
+              variant="caption"
+              fontWeight={700}
+              sx={{ color: variance > 0 ? 'error.main' : 'success.main' }}
+            >
+              工时偏差：{variance >= 0 ? '+' : ''}
+              {variance}h
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.2, mb: 1 }}>
+            <TextField
+              label="预计工时 (h)"
+              type="number"
+              size="small"
+              disabled={!canFullEdit}
+              defaultValue={task.estimatedHours}
+              key={`est-${task.id}-${task.estimatedHours}`}
+              sx={{ bgcolor: '#fff' }}
+              onBlur={(e) => patchTask({ estimatedHours: Number(e.target.value) || 0 })}
+            />
+            <TextField
+              label="实际耗时 (h)"
+              type="number"
+              size="small"
+              disabled={!canExecEdit}
+              defaultValue={task.actualHours}
+              key={`act-${task.id}-${task.actualHours}`}
+              sx={{ bgcolor: '#fff' }}
+              onBlur={(e) => patchTask({ actualHours: Number(e.target.value) || 0 })}
+            />
+          </Box>
+          <Box sx={{ px: 0.5 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+              <Typography variant="caption" color="text.secondary">
+                完成进度
+              </Typography>
+              <Typography variant="caption" fontWeight={700}>
+                {task.progress}%
+              </Typography>
+            </Box>
+            <Slider
+              size="small"
+              step={5}
+              min={0}
+              max={100}
+              disabled={!canExecEdit}
+              value={task.progress}
+              onChangeCommitted={(_, v) => patchTask({ progress: v as number })}
+            />
+          </Box>
+        </Box>
+
+        {/* Description & Initial Bug Attachments */}
+        <TextField
+          label="说明 / 复现步骤"
+          size="small"
+          multiline
+          minRows={2}
+          disabled={!canExecEdit}
+          defaultValue={task.description || ''}
+          key={`desc-${task.id}`}
+          onBlur={(e) => {
+            if (e.target.value !== (task.description || '')) {
+              patchTask({ description: e.target.value });
+            }
+          }}
+        />
+        {task.attachments && task.attachments.length > 0 && (
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            {task.attachments.map((att) =>
+              att.isImage ? (
+                <Box
+                  component="img"
+                  key={att.id}
+                  src={att.url}
+                  onClick={() => setLightboxUrl(att.url)}
+                  sx={{ width: 92, height: 64, objectFit: 'cover', borderRadius: 1.5, border: '1px solid #d3dbe5', cursor: 'zoom-in' }}
+                />
+              ) : (
+                <Link key={att.id} href={att.url} target="_blank" rel="noreferrer" variant="caption">
+                  📎 {att.originalName}
+                </Link>
+              ),
+            )}
+          </Box>
+        )}
+
+        {/* Subtasks */}
+        <Box>
+          <Typography variant="caption" fontWeight={700} color="text.secondary">
+            子任务步骤 ({task.subtasks.filter((s) => s.isDone).length}/{task.subtasks.length})
+          </Typography>
+          {task.subtasks.map((st) => (
+            <Box key={st.id} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, py: 0.3 }}>
+              <Checkbox
+                size="small"
+                checked={st.isDone}
+                disabled={!canExecEdit}
+                onChange={(e) => handleToggleSubtask(st.id, e.target.checked)}
+                sx={{ p: 0.3 }}
+              />
+              <Typography
+                variant="body2"
+                sx={{
+                  fontSize: 13,
+                  textDecoration: st.isDone ? 'line-through' : 'none',
+                  color: st.isDone ? 'text.secondary' : 'text.primary',
+                }}
+              >
+                {st.title}
+              </Typography>
+            </Box>
+          ))}
+          {canExecEdit && (
+            <Box sx={{ display: 'flex', gap: 0.8, mt: 0.5 }}>
+              <TextField
+                size="small"
+                placeholder="新增子任务..."
+                fullWidth
+                value={newSubtask}
+                onChange={(e) => setNewSubtask(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleAddSubtask()}
+                sx={{ '& .MuiInputBase-input': { py: 0.5, fontSize: 12.5 } }}
+              />
+              <Button size="small" variant="outlined" onClick={handleAddSubtask}>
+                添加
+              </Button>
+            </Box>
+          )}
+        </Box>
+
+        {/* Typed Gantt Dependencies (FS / SS / FF) */}
+        {project && task.kind === 'TASK' && (
+          <Box>
+            <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ display: 'block', mb: 0.6 }}>
+              上下游依赖与并行联调关系
+            </Typography>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.6, mb: 0.8 }}>
+              {task.predecessors.map((d) => (
+                <Chip
+                  key={d.id}
+                  size="small"
+                  label={`[${d.type}] ${d.predecessor?.title || d.predecessorId}`}
+                  onDelete={canFullEdit ? () => handleRemoveDep(d.predecessorId) : undefined}
+                  sx={{ justifyContent: 'space-between' }}
+                />
+              ))}
+              {task.predecessors.length === 0 && (
+                <Typography variant="caption" color="text.secondary">
+                  无前置依赖
+                </Typography>
+              )}
+            </Box>
+            {canFullEdit && (
+              <Box sx={{ display: 'flex', gap: 0.6 }}>
+                <TextField
+                  select
+                  size="small"
+                  label="前置任务"
+                  sx={{ flex: 1 }}
+                  value={depPredId}
+                  onChange={(e) => setDepPredId(e.target.value)}
+                >
+                  {allProjectTasks
+                    .filter((x) => x.id !== task.id && x.kind === 'TASK')
+                    .map((x) => (
+                      <MenuItem key={x.id} value={x.id}>
+                        {x.title}
+                      </MenuItem>
+                    ))}
+                </TextField>
+                <TextField
+                  select
+                  size="small"
+                  label="关系"
+                  sx={{ width: 130 }}
+                  value={depType}
+                  onChange={(e) => setDepType(e.target.value as DependencyType)}
+                >
+                  {(['FS', 'SS', 'FF'] as DependencyType[]).map((tp) => (
+                    <MenuItem key={tp} value={tp}>
+                      {DEP_TYPE_LABELS[tp]}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <Button size="small" variant="outlined" onClick={handleAddDep}>
+                  连线
+                </Button>
+              </Box>
+            )}
+          </Box>
+        )}
+
+        {/* Comments (with Ctrl+V paste image & file!) & Audit Logs Tabs */}
+        <Box>
+          <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ minHeight: 34, mb: 1 }}>
+            <Tab value="comments" label={`评论与附件 (${comments.length})`} sx={{ minHeight: 34, py: 0.5, fontSize: 12.5 }} />
+            <Tab value="logs" label={`变更操作日志 (${logs.length})`} sx={{ minHeight: 34, py: 0.5, fontSize: 12.5 }} />
+          </Tabs>
+
+          {tab === 'comments' ? (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              {comments.map((c) => (
+                <Box key={c.id} sx={{ p: 1.1, borderRadius: 2, bgcolor: '#f0f4f9' }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <Typography variant="caption" fontWeight={700}>
+                      {c.author.displayName}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" className="tnum">
+                      {c.createdAt.slice(0, 16).replace('T', ' ')}
+                    </Typography>
+                  </Box>
+                  {c.content && (
+                    <Typography variant="body2" sx={{ fontSize: 12.5, mt: 0.3, whiteSpace: 'pre-wrap' }}>
+                      {c.content}
+                    </Typography>
+                  )}
+                  {c.attachments?.length > 0 && (
+                    <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap', mt: 0.8 }}>
+                      {c.attachments.map((f) =>
+                        f.isImage ? (
+                          <Box
+                            component="img"
+                            key={f.id}
+                            src={f.url}
+                            onClick={() => setLightboxUrl(f.url)}
+                            sx={{
+                              maxWidth: 136,
+                              maxHeight: 88,
+                              borderRadius: 1.5,
+                              border: '1px solid #d3dbe5',
+                              cursor: 'zoom-in',
+                              objectFit: 'cover',
+                            }}
+                          />
+                        ) : (
+                          <Link
+                            key={f.id}
+                            href={f.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            sx={{
+                              px: 1,
+                              py: 0.4,
+                              borderRadius: 1.5,
+                              bgcolor: '#fff',
+                              border: '1px solid #d3dbe5',
+                              fontSize: 11.5,
+                              textDecoration: 'none',
+                            }}
+                          >
+                            📎 {f.originalName} ({Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
+                          </Link>
+                        ),
+                      )}
+                    </Box>
+                  )}
+                </Box>
+              ))}
+
+              {/* Paste & Drag-Drop Rich Comment Composer */}
+              {project?.status !== 'ARCHIVED' && (
+                <Box
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (e.dataTransfer?.files?.length) {
+                      handleUploadFiles(Array.from(e.dataTransfer.files));
+                    }
+                  }}
+                  sx={{
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    borderRadius: 2,
+                    p: 1,
+                    bgcolor: '#fff',
+                  }}
+                >
+                  {pendingFiles.length > 0 && (
+                    <Box sx={{ display: 'flex', gap: 0.6, flexWrap: 'wrap', mb: 0.8 }}>
+                      {pendingFiles.map((f, idx) => (
+                        <Chip
+                          key={f.id}
+                          size="small"
+                          label={`${f.isImage ? '🖼' : '📎'} ${f.originalName}`}
+                          onDelete={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        />
+                      ))}
+                    </Box>
+                  )}
+                  <TextField
+                    size="small"
+                    fullWidth
+                    multiline
+                    maxRows={4}
+                    placeholder="发表评论，或直接按 Ctrl+V 粘贴截图 / 拖入文件..."
+                    variant="standard"
+                    InputProps={{ disableUnderline: true, sx: { fontSize: 12.5 } }}
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    onPaste={(e) => {
+                      const items = e.clipboardData?.items;
+                      if (!items) return;
+                      const files: File[] = [];
+                      for (const it of Array.from(items)) {
+                        if (it.kind === 'file') {
+                          const f = it.getAsFile();
+                          if (f) files.push(f);
+                        }
+                      }
+                      if (files.length) {
+                        e.preventDefault();
+                        handleUploadFiles(files);
+                      }
+                    }}
+                  />
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 0.6 }}>
+                    <Button component="label" size="small" sx={{ fontSize: 11.5 }} disabled={uploading}>
+                      📎 {uploading ? '上传中...' : '粘贴/上传图片或文件'}
+                      <input
+                        type="file"
+                        hidden
+                        multiple
+                        onChange={(e) => e.target.files && handleUploadFiles(Array.from(e.target.files))}
+                      />
+                    </Button>
+                    <Button size="small" variant="contained" onClick={handleSendComment}>
+                      发送
+                    </Button>
+                  </Box>
+                </Box>
+              )}
+            </Box>
+          ) : (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.8 }}>
+              {logs.map((l) => (
+                <Box key={l.id} sx={{ p: 1, borderRadius: 1.5, bgcolor: '#f0f4f9', fontSize: 12 }}>
+                  <div>{l.summary}</div>
+                  <Typography variant="caption" color="text.secondary" className="tnum">
+                    {l.createdAt.slice(0, 19).replace('T', ' ')}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Box>
+      </Box>
+
+      {/* Image Lightbox Modal */}
+      <Dialog open={Boolean(lightboxUrl)} onClose={() => setLightboxUrl(null)} maxWidth="lg">
+        {lightboxUrl && (
+          <Box
+            component="img"
+            src={lightboxUrl}
+            onClick={() => setLightboxUrl(null)}
+            sx={{ maxWidth: '90vw', maxHeight: '86vh', display: 'block', cursor: 'zoom-out' }}
+          />
+        )}
+      </Dialog>
+    </Box>
+  );
+
+  return (
+    <Drawer
+      anchor={isMobile ? 'bottom' : 'right'}
+      open={Boolean(task)}
+      onClose={onClose}
+      PaperProps={{
+        sx: isMobile
+          ? { borderRadius: '20px 20px 0 0', maxHeight: '86vh' }
+          : { width: 400 },
+      }}
+    >
+      {content}
+    </Drawer>
+  );
+};
