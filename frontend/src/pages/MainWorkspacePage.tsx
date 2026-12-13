@@ -65,6 +65,11 @@ export const MainWorkspacePage: React.FC = () => {
   const [mobileTab, setMobileTab] = useState<'today' | 'projects' | 'gantt' | 'profile'>('projects');
   const [projView, setProjView] = useState<ProjectViewTab>('gantt');
   const [showArchivedNav, setShowArchivedNav] = useState(false);
+  const [headerExpanded, setHeaderExpanded] = useState<boolean>(() => !isMobile);
+
+  useEffect(() => {
+    setHeaderExpanded(!isMobile);
+  }, [isMobile]);
 
   const [selectedIterationId, setSelectedIterationId] = useState<string>('ALL');
   const [domainFilter, setDomainFilter] = useState<TaskDomain | 'ALL'>('ALL');
@@ -519,7 +524,16 @@ export const MainWorkspacePage: React.FC = () => {
         )}
 
         {/* Center Main Workspace */}
-        <Box component="main" sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
+        <Box
+          component="main"
+          sx={{
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            overflow: { xs: 'auto', md: 'hidden' },
+          }}
+        >
           {/* Mobile Profile View */}
           {isMobile && mobileTab === 'profile' ? (
             <Box sx={{ p: 2, overflowY: 'auto', pb: 10, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -564,15 +578,15 @@ export const MainWorkspacePage: React.FC = () => {
                   borderBottom: '1px solid',
                   borderColor: 'divider',
                   px: { xs: 1.5, md: 2.5 },
-                  py: 1.4,
+                  py: headerExpanded ? 1.3 : 0.9,
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 1.2,
+                  gap: headerExpanded ? 1.1 : 0.7,
                   flexShrink: 0,
                 }}
               >
-                {/* Mobile Project Switcher Pills */}
-                {isMobile && (mobileTab === 'projects' || mobileTab === 'gantt') && (
+                {/* Mobile Project Switcher Pills (only shown when expanded or when switching projects) */}
+                {isMobile && headerExpanded && (mobileTab === 'projects' || mobileTab === 'gantt') && (
                   <Box sx={{ display: 'flex', gap: 0.8, overflowX: 'auto', pb: 0.3 }}>
                     {projects.map((p) => (
                       <Chip
@@ -587,9 +601,9 @@ export const MainWorkspacePage: React.FC = () => {
                   </Box>
                 )}
 
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.2 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                    <Typography variant={isMobile ? 'subtitle1' : 'h6'} fontWeight={700}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 0.8 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
+                    <Typography variant={isMobile ? 'subtitle1' : 'h6'} fontWeight={700} noWrap sx={{ maxWidth: isMobile ? 190 : 'none' }}>
                       {activeProject
                         ? activeProject.name
                         : {
@@ -601,7 +615,18 @@ export const MainWorkspacePage: React.FC = () => {
                           }[nav as string]}
                     </Typography>
 
-                    {activeProject && (
+                    {/* Compact Hours Pill when header is collapsed so user still sees Total & My hours at a glance */}
+                    {activeProject && !headerExpanded && hoursSummary && (
+                      <Chip
+                        size="small"
+                        className="tnum"
+                        label={`总 ${hoursSummary.total.estimatedHours}/${hoursSummary.total.actualHours}h · 我 ${hoursSummary.mine.estimatedHours}/${hoursSummary.mine.actualHours}h`}
+                        onClick={() => setHeaderExpanded(true)}
+                        sx={{ height: 22, fontSize: 11, bgcolor: '#e8f0fe', color: '#041e49' }}
+                      />
+                    )}
+
+                    {activeProject && headerExpanded && (
                       <>
                         <Chip
                           size="small"
@@ -631,137 +656,183 @@ export const MainWorkspacePage: React.FC = () => {
                     )}
                   </Box>
 
-                  {activeProject && (
-                    <ToggleButtonGroup
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
+                    <Button
                       size="small"
-                      exclusive
-                      value={projView}
-                      onChange={(_, v) => v && setProjView(v)}
+                      variant={headerExpanded ? 'outlined' : 'contained'}
+                      color={headerExpanded ? 'inherit' : 'primary'}
+                      onClick={() => setHeaderExpanded((v) => !v)}
                       sx={{
-                        '& .MuiToggleButton-root': {
-                          px: { xs: 1.1, md: 1.8 },
-                          py: 0.5,
-                          fontSize: { xs: 11.5, md: 13 },
-                        },
+                        py: 0.25,
+                        px: 1.2,
+                        fontSize: 11.5,
+                        minWidth: 'auto',
+                        bgcolor: headerExpanded ? '#f0f4f9' : 'primary.light',
+                        color: headerExpanded ? 'text.secondary' : '#041e49',
+                        '&:hover': { bgcolor: headerExpanded ? '#e2e8f0' : '#c2e7ff' },
                       }}
                     >
-                      <ToggleButton value="reqs">需求池</ToggleButton>
-                      <ToggleButton value="list">任务清单</ToggleButton>
-                      <ToggleButton value="gantt">甘特图</ToggleButton>
-                      <ToggleButton value="bugs">Bug({onlyBugs.length})</ToggleButton>
-                      <ToggleButton value="stats">工时统计</ToggleButton>
-                    </ToggleButtonGroup>
-                  )}
+                      {headerExpanded ? '收起顶部 ▲' : '展开筛选/工时 ▼'}
+                    </Button>
+
+                    {activeProject && !isMobile && (
+                      <ToggleButtonGroup
+                        size="small"
+                        exclusive
+                        value={projView}
+                        onChange={(_, v) => v && setProjView(v)}
+                        sx={{
+                          '& .MuiToggleButton-root': {
+                            px: 1.8,
+                            py: 0.5,
+                            fontSize: 13,
+                          },
+                        }}
+                      >
+                        <ToggleButton value="reqs">需求池</ToggleButton>
+                        <ToggleButton value="list">任务清单</ToggleButton>
+                        <ToggleButton value="gantt">甘特图</ToggleButton>
+                        <ToggleButton value="bugs">Bug({onlyBugs.length})</ToggleButton>
+                        <ToggleButton value="stats">工时统计</ToggleButton>
+                      </ToggleButtonGroup>
+                    )}
+                  </Box>
                 </Box>
 
-                {/* Global Project Iteration Selector */}
-                {activeProject && (
-                  <IterationSelector
-                    projectId={activeProject.id}
-                    iterations={activeProject.iterations}
-                    selectedIterationId={selectedIterationId}
-                    canManage={perms.canManageIterations}
-                    onSelect={setSelectedIterationId}
-                    onChanged={loadWorkspaceData}
-                  />
+                {/* Mobile Compact View Switcher Row (Always visible even when header is collapsed) */}
+                {activeProject && isMobile && (
+                  <ToggleButtonGroup
+                    fullWidth
+                    size="small"
+                    exclusive
+                    value={projView}
+                    onChange={(_, v) => v && setProjView(v)}
+                    sx={{
+                      '& .MuiToggleButton-root': {
+                        px: 0.6,
+                        py: 0.4,
+                        fontSize: 11.5,
+                      },
+                    }}
+                  >
+                    <ToggleButton value="reqs">需求池</ToggleButton>
+                    <ToggleButton value="list">清单</ToggleButton>
+                    <ToggleButton value="gantt">甘特图</ToggleButton>
+                    <ToggleButton value="bugs">Bug({onlyBugs.length})</ToggleButton>
+                    <ToggleButton value="stats">工时</ToggleButton>
+                  </ToggleButtonGroup>
                 )}
 
-                {/* Project Total + My Hours + Per-Member / Per-Domain Hours Breakdown */}
-                {activeProject && user && (
-                  <HoursSummaryStrip
-                    summary={hoursSummary}
-                    currentUserId={user.id}
-                    selectedAssigneeId={assigneeFilter}
-                    selectedDomain={domainFilter}
-                    onToggleAssignee={(uid) =>
-                      setAssigneeFilter((cur) => (cur === uid ? 'ALL' : uid))
-                    }
-                    onToggleDomain={(dom) => setDomainFilter(dom)}
-                  />
-                )}
-
-                {/* Filter & Action Toolbar */}
-                {(!activeProject || (projView !== 'reqs' && projView !== 'stats')) && (
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.7, flexWrap: 'wrap' }}>
-                      {(['ALL', 'PRODUCT', 'UI', 'FRONTEND', 'BACKEND', 'INTEGRATION', 'GENERAL'] as const).map(
-                        (d) => (
-                          <Chip
-                            key={d}
-                            size="small"
-                            label={d === 'ALL' ? '全部领域' : DOMAIN_STYLE[d].label}
-                            color={domainFilter === d ? 'primary' : 'default'}
-                            variant={domainFilter === d ? 'filled' : 'outlined'}
-                            onClick={() => setDomainFilter(d)}
-                          />
-                        ),
-                      )}
-                      {assigneeFilter !== 'ALL' && (
-                        <Chip
-                          size="small"
-                          color="primary"
-                          label={`人员筛选 ✕`}
-                          onClick={() => setAssigneeFilter('ALL')}
-                        />
-                      )}
-                      {reqFilter !== 'ALL' && (
-                        <Chip
-                          size="small"
-                          color="secondary"
-                          label={`需求筛选 ✕`}
-                          onClick={() => setReqFilter('ALL')}
-                        />
-                      )}
-                      <TextField
-                        size="small"
-                        placeholder="搜索任务/历史记录..."
-                        value={keyword}
-                        onChange={(e) => setKeyword(e.target.value)}
-                        sx={{ width: 170, '& .MuiInputBase-input': { py: 0.4, fontSize: 12 } }}
+                {/* Collapsible Section: Iteration Selector, Hours Summary Strip & Filter Toolbar */}
+                {headerExpanded && (
+                  <>
+                    {activeProject && (
+                      <IterationSelector
+                        projectId={activeProject.id}
+                        iterations={activeProject.iterations}
+                        selectedIterationId={selectedIterationId}
+                        canManage={perms.canManageIterations}
+                        onSelect={setSelectedIterationId}
+                        onChanged={loadWorkspaceData}
                       />
-                      {nav !== 'history' && (
-                        <TextField
-                          select
-                          size="small"
-                          value={statusFilter}
-                          onChange={(e) => setStatusFilter(e.target.value as any)}
-                          sx={{ width: 135, '& .MuiSelect-select': { py: 0.4, fontSize: 12 } }}
-                        >
-                          <MenuItem value="ALL">含已完成历史</MenuItem>
-                          <MenuItem value="ACTIVE_ONLY">仅看未完成</MenuItem>
-                          <MenuItem value="DONE">仅看已完成历史</MenuItem>
-                        </TextField>
-                      )}
-                    </Box>
+                    )}
 
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }}>
-                      {activeProject && (
-                        <>
-                          <Button size="small" variant="outlined" onClick={() => setMembersOpen(true)}>
-                            成员与角色 ({activeProject.members.length})
-                          </Button>
-                          <Button size="small" variant="outlined" onClick={handleExportCsv}>
-                            导出 CSV
-                          </Button>
-                        </>
-                      )}
-                      {!isMobile && (
-                        <Button
-                          size="small"
-                          variant="contained"
-                          disabled={Boolean(activeProject && perms.creatableDomains.length === 0)}
-                          onClick={() => openNewTaskDialog()}
-                        >
-                          + 新建任务
-                        </Button>
-                      )}
-                    </Box>
-                  </Box>
+                    {activeProject && user && (
+                      <HoursSummaryStrip
+                        summary={hoursSummary}
+                        currentUserId={user.id}
+                        selectedAssigneeId={assigneeFilter}
+                        selectedDomain={domainFilter}
+                        onToggleAssignee={(uid) =>
+                          setAssigneeFilter((cur) => (cur === uid ? 'ALL' : uid))
+                        }
+                        onToggleDomain={(dom) => setDomainFilter(dom)}
+                      />
+                    )}
+
+                    {(!activeProject || (projView !== 'reqs' && projView !== 'stats')) && (
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.7, flexWrap: 'wrap' }}>
+                          {(['ALL', 'PRODUCT', 'UI', 'FRONTEND', 'BACKEND', 'INTEGRATION', 'GENERAL'] as const).map(
+                            (d) => (
+                              <Chip
+                                key={d}
+                                size="small"
+                                label={d === 'ALL' ? '全部领域' : DOMAIN_STYLE[d].label}
+                                color={domainFilter === d ? 'primary' : 'default'}
+                                variant={domainFilter === d ? 'filled' : 'outlined'}
+                                onClick={() => setDomainFilter(d)}
+                              />
+                            ),
+                          )}
+                          {assigneeFilter !== 'ALL' && (
+                            <Chip
+                              size="small"
+                              color="primary"
+                              label={`人员筛选 ✕`}
+                              onClick={() => setAssigneeFilter('ALL')}
+                            />
+                          )}
+                          {reqFilter !== 'ALL' && (
+                            <Chip
+                              size="small"
+                              color="secondary"
+                              label={`需求筛选 ✕`}
+                              onClick={() => setReqFilter('ALL')}
+                            />
+                          )}
+                          <TextField
+                            size="small"
+                            placeholder="搜索任务/历史记录..."
+                            value={keyword}
+                            onChange={(e) => setKeyword(e.target.value)}
+                            sx={{ width: 170, '& .MuiInputBase-input': { py: 0.4, fontSize: 12 } }}
+                          />
+                          {nav !== 'history' && (
+                            <TextField
+                              select
+                              size="small"
+                              value={statusFilter}
+                              onChange={(e) => setStatusFilter(e.target.value as any)}
+                              sx={{ width: 135, '& .MuiSelect-select': { py: 0.4, fontSize: 12 } }}
+                            >
+                              <MenuItem value="ALL">含已完成历史</MenuItem>
+                              <MenuItem value="ACTIVE_ONLY">仅看未完成</MenuItem>
+                              <MenuItem value="DONE">仅看已完成历史</MenuItem>
+                            </TextField>
+                          )}
+                        </Box>
+
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }}>
+                          {activeProject && (
+                            <>
+                              <Button size="small" variant="outlined" onClick={() => setMembersOpen(true)}>
+                                成员与角色 ({activeProject.members.length})
+                              </Button>
+                              <Button size="small" variant="outlined" onClick={handleExportCsv}>
+                                导出 CSV
+                              </Button>
+                            </>
+                          )}
+                          {!isMobile && (
+                            <Button
+                              size="small"
+                              variant="contained"
+                              disabled={Boolean(activeProject && perms.creatableDomains.length === 0)}
+                              onClick={() => openNewTaskDialog()}
+                            >
+                              + 新建任务
+                            </Button>
+                          )}
+                        </Box>
+                      </Box>
+                    )}
+                  </>
                 )}
               </Box>
 
               {/* Scrollable Main View Content */}
-              <Box sx={{ flex: 1, overflow: 'auto', p: { xs: 1.2, md: 2.2 }, pb: { xs: 10, md: 4 } }}>
+              <Box sx={{ flex: { xs: 'none', md: 1 }, overflow: { xs: 'visible', md: 'auto' }, p: { xs: 1.2, md: 2.2 }, pb: { xs: 12, md: 4 } }}>
                 {!activeProject ? (
                   <TaskListBoard
                     project={null}
@@ -863,9 +934,10 @@ export const MainWorkspacePage: React.FC = () => {
         <>
           {mobileTab !== 'profile' && (
             <Fab
+              size="medium"
               color="primary"
               onClick={() => openNewTaskDialog()}
-              sx={{ position: 'fixed', right: 16, bottom: 74, borderRadius: 4 }}
+              sx={{ position: 'fixed', right: 14, bottom: 72, borderRadius: 3.5, zIndex: 20 }}
             >
               +
             </Fab>

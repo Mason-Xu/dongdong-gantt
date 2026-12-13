@@ -93,29 +93,30 @@ export const HoursSummaryStrip: React.FC<Props> = ({
             sx={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 1,
-              px: 1.4,
+              gap: 0.8,
+              px: 1.2,
               py: 0.6,
               borderRadius: 2,
               bgcolor: selectedAssigneeId === currentUserId ? '#d3e3fd' : '#e8f0fe',
               border: '1px solid #8ab4f8',
               cursor: 'pointer',
+              flexWrap: 'wrap',
               transition: 'all 0.15s',
               '&:hover': { bgcolor: '#d3e3fd' },
             }}
           >
-            <Avatar sx={{ width: 20, height: 20, fontSize: 11, bgcolor: 'primary.main' }}>我</Avatar>
-            <Typography variant="caption" sx={{ color: 'primary.dark', fontWeight: 700 }}>
-              我在此项目 ({mine.displayName})
+            <Avatar sx={{ width: 20, height: 20, fontSize: 11, bgcolor: 'primary.main', flexShrink: 0 }}>我</Avatar>
+            <Typography variant="caption" sx={{ color: 'primary.dark', fontWeight: 700, whiteSpace: 'nowrap' }}>
+              我({mine.displayName})
             </Typography>
-            <Typography variant="body2" fontWeight={700} sx={{ color: '#041e49' }}>
-              预计 {mine.estimatedHours}h / 实际{' '}
+            <Typography variant="body2" fontWeight={700} sx={{ color: '#041e49', whiteSpace: 'nowrap' }}>
+              估 {mine.estimatedHours}h / 实{' '}
               <Box component="span" sx={{ color: mineOver ? 'error.main' : '#041e49' }}>
                 {mine.actualHours}h
               </Box>
             </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              ({mine.taskCount}项 · 占总估时 {mine.sharePercent}%)
+            <Typography variant="caption" sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>
+              ({mine.taskCount}项 · 占{mine.sharePercent}%)
             </Typography>
           </Box>
         </Box>
