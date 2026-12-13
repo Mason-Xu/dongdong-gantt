@@ -26,6 +26,7 @@ import {
   TaskInfo,
   TaskPriority,
 } from '../../types/models';
+import { isSafeHttpUrl } from '../../utils/date';
 
 interface Props {
   project: ProjectInfo;
@@ -42,6 +43,7 @@ interface Props {
   onDecomposeTask: (req: RequirementInfo) => void;
   onFocusInGantt: (reqId: string) => void;
   onChanged: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export const RequirementsBoard: React.FC<Props> = ({
@@ -59,6 +61,7 @@ export const RequirementsBoard: React.FC<Props> = ({
   onDecomposeTask,
   onFocusInGantt,
   onChanged,
+  onNotify,
 }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<RequirementInfo | null>(null);
@@ -69,18 +72,27 @@ export const RequirementsBoard: React.FC<Props> = ({
   const [priority, setPriority] = useState<TaskPriority>('HIGH');
   const [status, setStatus] = useState<RequirementStatus>('APPROVED');
   const [targetDate, setTargetDate] = useState('');
-  const [uploadedFiles, setUploadedFiles] = useState<AttachmentInfo[]>([]);
+  const [existingFiles, setExistingFiles] = useState<AttachmentInfo[]>([]);
+  const [removedFileIds, setRemovedFileIds] = useState<string[]>([]);
+  const [newFiles, setNewFiles] = useState<AttachmentInfo[]>([]);
+  const [saving, setSaving] = useState(false);
 
   const openCreate = () => {
     setEditing(null);
     setTitle('');
     setDescription('');
     setExternalUrl('');
-    setIterationId(selectedIterationId !== 'ALL' && selectedIterationId !== 'UNASSIGNED' ? selectedIterationId : (project.iterations[0]?.id || ''));
+    setIterationId(
+      selectedIterationId !== 'ALL' && selectedIterationId !== 'UNASSIGNED'
+        ? selectedIterationId
+        : project.iterations[0]?.id || '',
+    );
     setPriority('HIGH');
     setStatus('APPROVED');
     setTargetDate(project.endDate);
-    setUploadedFiles([]);
+    setExistingFiles([]);
+    setRemovedFileIds([]);
+    setNewFiles([]);
     setDialogOpen(true);
   };
 
@@ -93,45 +105,86 @@ export const RequirementsBoard: React.FC<Props> = ({
     setPriority(r.priority);
     setStatus(r.status);
     setTargetDate(r.targetDate || '');
-    setUploadedFiles(r.attachments || []);
+    setExistingFiles(r.attachments || []);
+    setRemovedFileIds([]);
+    setNewFiles([]);
     setDialogOpen(true);
   };
 
-  const handleUpload = async (files: FileList | null) => {
-    if (!files?.length) return;
-    const list: AttachmentInfo[] = [];
-    for (const f of Array.from(files)) {
-      const att = await uploadAttachment(f);
-      list.push(att);
+  const handleUpload = async (files: FileList | File[] | null) => {
+    if (!files || !files.length) return;
+    try {
+      const list: AttachmentInfo[] = [];
+      for (const f of Array.from(files)) {
+        const att = await uploadAttachment(f);
+        list.push(att);
+      }
+      setNewFiles((prev) => [...prev, ...list]);
+      onNotify?.(`已上传 ${list.length} 个需求附件`);
+    } catch (e: any) {
+      onNotify?.(e.message || '上传附件失败');
     }
-    setUploadedFiles((prev) => [...prev, ...list]);
   };
 
   const handleSave = async () => {
-    if (!title.trim()) return;
-    const body = {
-      title,
-      description,
-      externalUrl: externalUrl || null,
-      iterationId: iterationId || null,
-      priority,
-      status,
-      targetDate: targetDate || null,
-      attachmentIds: uploadedFiles.map((f) => f.id),
-    };
-    if (editing) {
-      await apiFetch(`/requirements/${editing.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-      });
-    } else {
-      await apiFetch(`/projects/${project.id}/requirements`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
+    if (saving || !title.trim()) return;
+    if (externalUrl.trim() && !isSafeHttpUrl(externalUrl)) {
+      onNotify?.('外链仅支持 http:// 或 https:// 开头');
+      return;
     }
-    setDialogOpen(false);
-    onChanged();
+    setSaving(true);
+    try {
+      const body: Record<string, unknown> = {
+        title: title.trim(),
+        description,
+        externalUrl: externalUrl.trim() || null,
+        iterationId: iterationId || null,
+        priority,
+        status,
+        targetDate: targetDate || null,
+        attachmentIds: newFiles.map((f) => f.id),
+      };
+      if (editing) {
+        if (removedFileIds.length > 0) {
+          body.removeAttachmentIds = removedFileIds;
+        }
+        await apiFetch(`/requirements/${editing.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+        onNotify?.('需求已更新');
+      } else {
+        await apiFetch(`/projects/${project.id}/requirements`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        onNotify?.('新需求已提交至需求池');
+      }
+      setDialogOpen(false);
+      onChanged();
+    } catch (e: any) {
+      onNotify?.(e.message || '保存需求失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteReq = async () => {
+    if (!editing || saving) return;
+    if (!window.confirm(`确定将需求「${editing.code} · ${editing.title}」移至软删除归档吗？`)) {
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiFetch(`/requirements/${editing.id}`, { method: 'DELETE' });
+      setDialogOpen(false);
+      onChanged();
+      onNotify?.('需求已软删除归档');
+    } catch (e: any) {
+      onNotify?.(e.message || '删除需求失败');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -241,13 +294,13 @@ export const RequirementsBoard: React.FC<Props> = ({
                   <Typography variant="caption" color="text.secondary">
                     提出人：{req.creator?.displayName} · 期望交付：{req.targetDate || '未设'}
                   </Typography>
-                  {req.externalUrl && (
-                    <Link href={req.externalUrl} target="_blank" rel="noreferrer" variant="caption">
+                  {isSafeHttpUrl(req.externalUrl) && (
+                    <Link href={req.externalUrl!} target="_blank" rel="noopener noreferrer" variant="caption">
                       🔗 查看原型/PRD外链
                     </Link>
                   )}
                   {req.attachments?.map((att) => (
-                    <Link key={att.id} href={att.url} target="_blank" rel="noreferrer" variant="caption">
+                    <Link key={att.id} href={att.url} target="_blank" rel="noopener noreferrer" variant="caption">
                       📎 {att.originalName}
                     </Link>
                   ))}
@@ -288,7 +341,7 @@ export const RequirementsBoard: React.FC<Props> = ({
             </Box>
 
             {/* Linked Tasks Table */}
-            <Box sx={{ divideY: '1px solid #eef2f6' }}>
+            <Box>
               {linked.length === 0 ? (
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', p: 1.5 }}>
                   暂未拆解关联的执行任务，各领域负责人可点击右上角「+ 拆解关联任务」认领排期。
@@ -397,9 +450,7 @@ export const RequirementsBoard: React.FC<Props> = ({
               }
               if (files.length) {
                 e.preventDefault();
-                const dt = new DataTransfer();
-                files.forEach((f) => dt.items.add(f));
-                handleUpload(dt.files);
+                handleUpload(files);
               }
             }}
           />
@@ -452,7 +503,7 @@ export const RequirementsBoard: React.FC<Props> = ({
             />
           </Box>
           <TextField
-            label="原型 / Figma / 在线文档链接（选填）"
+            label="原型 / Figma / 在线文档链接（选填，需 http:// 或 https://）"
             size="small"
             fullWidth
             value={externalUrl}
@@ -461,25 +512,55 @@ export const RequirementsBoard: React.FC<Props> = ({
           <Box>
             <Button component="label" size="small" variant="outlined">
               📎 上传 PRD 文档或截图
-              <input type="file" hidden multiple onChange={(e) => handleUpload(e.target.files)} />
+              <input
+                type="file"
+                hidden
+                multiple
+                onChange={(e) => {
+                  handleUpload(e.target.files);
+                  e.target.value = '';
+                }}
+              />
             </Button>
             <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap', mt: 1 }}>
-              {uploadedFiles.map((f, idx) => (
+              {existingFiles.map((f) => (
                 <Chip
                   key={f.id}
                   size="small"
                   label={f.originalName}
-                  onDelete={() => setUploadedFiles((prev) => prev.filter((_, i) => i !== idx))}
+                  onDelete={() => {
+                    setExistingFiles((prev) => prev.filter((x) => x.id !== f.id));
+                    setRemovedFileIds((prev) => [...prev, f.id]);
+                  }}
+                />
+              ))}
+              {newFiles.map((f, idx) => (
+                <Chip
+                  key={f.id}
+                  size="small"
+                  color="primary"
+                  variant="outlined"
+                  label={f.originalName}
+                  onDelete={() => setNewFiles((prev) => prev.filter((_, i) => i !== idx))}
                 />
               ))}
             </Box>
           </Box>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDialogOpen(false)}>取消</Button>
-          <Button variant="contained" onClick={handleSave}>
-            保存需求
-          </Button>
+        <DialogActions sx={{ justifyContent: 'space-between', px: 3 }}>
+          {editing ? (
+            <Button color="error" disabled={saving} onClick={handleDeleteReq}>
+              归档删除
+            </Button>
+          ) : (
+            <Box />
+          )}
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button onClick={() => setDialogOpen(false)}>取消</Button>
+            <Button variant="contained" disabled={saving} onClick={handleSave}>
+              {saving ? '保存中...' : '保存需求'}
+            </Button>
+          </Box>
         </DialogActions>
       </Dialog>
     </Box>

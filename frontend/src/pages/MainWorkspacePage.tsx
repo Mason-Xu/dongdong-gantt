@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -25,7 +25,7 @@ import {
   useMediaQuery,
   useTheme,
 } from '@mui/material';
-import { apiFetch, getStoredToken } from '../api/client';
+import { apiFetch, downloadWithAuth } from '../api/client';
 import { AdminUsersDialog } from '../components/admin/AdminUsersDialog';
 import { LongSpanGantt } from '../components/gantt/LongSpanGantt';
 import { MobileDualGantt } from '../components/gantt/MobileDualGantt';
@@ -39,7 +39,10 @@ import { TaskListBoard } from '../components/project/TaskListBoard';
 import { WeeklyReportPanel } from '../components/report/WeeklyReportPanel';
 import { TaskDetailDrawer } from '../components/task/TaskDetailDrawer';
 import { useAuth } from '../context/AuthContext';
-import { useProjectPermissions } from '../hooks/useProjectPermissions';
+import {
+  computeProjectPermissions,
+  useProjectPermissions,
+} from '../hooks/useProjectPermissions';
 import { DOMAIN_STYLE, ROLE_LABELS } from '../theme/m3Theme';
 import {
   HoursSummary,
@@ -51,12 +54,13 @@ import {
   TaskPriority,
   UserInfo,
 } from '../types/models';
+import { localTodayStr } from '../utils/date';
 
 type NavKey = 'inbox' | 'today' | 'next7days' | 'my' | 'history' | 'weekly' | `proj:${string}`;
 type ProjectViewTab = 'reqs' | 'list' | 'gantt' | 'bugs' | 'stats';
 
 export const MainWorkspacePage: React.FC = () => {
-  const { user, logout, refreshMe } = useAuth();
+  const { user, logout, refreshMe, loginWithToken } = useAuth();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
 
@@ -78,13 +82,32 @@ export const MainWorkspacePage: React.FC = () => {
   const [reqFilter, setReqFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE_ONLY' | 'DONE'>('ALL');
   const [keyword, setKeyword] = useState('');
+  const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [reqStatusScope, setReqStatusScope] = useState<'ALL' | 'ACTIVE' | 'HISTORY'>('ALL');
   const [reqKeyword, setReqKeyword] = useState('');
+  const [debouncedReqKeyword, setDebouncedReqKeyword] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedKeyword(keyword), 250);
+    return () => clearTimeout(t);
+  }, [keyword]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedReqKeyword(reqKeyword), 250);
+    return () => clearTimeout(t);
+  }, [reqKeyword]);
 
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
+  const [allProjectTasks, setAllProjectTasks] = useState<TaskInfo[]>([]);
   const [requirements, setRequirements] = useState<RequirementInfo[]>([]);
+  const [allProjectReqs, setAllProjectReqs] = useState<RequirementInfo[]>([]);
+  const [crossProjectReqs, setCrossProjectReqs] = useState<RequirementInfo[]>([]);
   const [hoursSummary, setHoursSummary] = useState<HoursSummary | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskFallback, setSelectedTaskFallback] = useState<TaskInfo | null>(null);
+
+  const didInitialNavRef = useRef(false);
+  const loadSeqRef = useRef(0);
 
   // Dialogs
   const [adminOpen, setAdminOpen] = useState(false);
@@ -92,16 +115,15 @@ export const MainWorkspacePage: React.FC = () => {
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [submittingDialog, setSubmittingDialog] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // New Project form
   const [npName, setNpName] = useState('');
   const [npDesc, setNpDesc] = useState('');
   const [npType, setNpType] = useState<ProjectType>('CONTRACT');
-  const [npStart, setNpStart] = useState(new Date().toISOString().slice(0, 10));
-  const [npEnd, setNpEnd] = useState(
-    new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10),
-  );
+  const [npStart, setNpStart] = useState(localTodayStr());
+  const [npEnd, setNpEnd] = useState(localTodayStr(180));
 
   // New Task form
   const [ntTitle, setNtTitle] = useState('');
@@ -112,10 +134,8 @@ export const MainWorkspacePage: React.FC = () => {
   const [ntReqId, setNtReqId] = useState('');
   const [ntAssigneeId, setNtAssigneeId] = useState('');
   const [ntPriority, setNtPriority] = useState<TaskPriority>('MEDIUM');
-  const [ntStart, setNtStart] = useState(new Date().toISOString().slice(0, 10));
-  const [ntEnd, setNtEnd] = useState(
-    new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
-  );
+  const [ntStart, setNtStart] = useState(localTodayStr());
+  const [ntEnd, setNtEnd] = useState(localTodayStr(14));
   const [ntEst, setNtEst] = useState(16);
 
   // Profile form
@@ -131,6 +151,14 @@ export const MainWorkspacePage: React.FC = () => {
 
   const perms = useProjectPermissions(activeProject, user);
 
+  const getTaskPerms = useCallback(
+    (t: TaskInfo) => {
+      const proj = t.projectId ? projects.find((p) => p.id === t.projectId) || null : null;
+      return computeProjectPermissions(proj, user);
+    },
+    [projects, user],
+  );
+
   const loadProjectsAndUsers = useCallback(async () => {
     const [pList, uList] = await Promise.all([
       apiFetch<ProjectInfo[]>('/projects?includeArchived=true'),
@@ -138,17 +166,19 @@ export const MainWorkspacePage: React.FC = () => {
     ]);
     setProjects(pList);
     setDirectory(uList);
-    setNav((cur) => {
-      if (cur === 'today' && pList.length > 0) {
+    if (!didInitialNavRef.current) {
+      didInitialNavRef.current = true;
+      if (pList.length > 0) {
         const firstActive = pList.find((p) => p.status !== 'ARCHIVED') || pList[0];
-        return `proj:${firstActive.id}`;
+        setNav(`proj:${firstActive.id}`);
       }
-      return cur;
-    });
+    }
   }, []);
 
   const loadWorkspaceData = useCallback(async () => {
     if (!user) return;
+    const seq = ++loadSeqRef.current;
+
     if (activeProjectId) {
       const qs = new URLSearchParams({
         scope: 'project',
@@ -158,42 +188,58 @@ export const MainWorkspacePage: React.FC = () => {
         assigneeId: assigneeFilter,
         requirementId: reqFilter,
         status: statusFilter,
-        ...(keyword.trim() ? { q: keyword.trim() } : {}),
+        ...(debouncedKeyword.trim() ? { q: debouncedKeyword.trim() } : {}),
+      });
+      const allQs = new URLSearchParams({
+        scope: 'project',
+        projectId: activeProjectId,
+        iterationId: selectedIterationId,
       });
       const reqQs = new URLSearchParams({
         iterationId: selectedIterationId,
         statusScope: reqStatusScope,
-        ...(reqKeyword.trim() ? { q: reqKeyword.trim() } : {}),
+        ...(debouncedReqKeyword.trim() ? { q: debouncedReqKeyword.trim() } : {}),
       });
-      const [tList, rList, hSum, freshProj, iters] = await Promise.all([
+      const [tList, allTList, rList, allRList, hSum, freshProj, iters] = await Promise.all([
         apiFetch<TaskInfo[]>(`/tasks?${qs.toString()}`),
+        apiFetch<TaskInfo[]>(`/tasks?${allQs.toString()}`),
         apiFetch<RequirementInfo[]>(`/projects/${activeProjectId}/requirements?${reqQs.toString()}`),
+        apiFetch<RequirementInfo[]>(`/projects/${activeProjectId}/requirements`),
         apiFetch<HoursSummary>(
           `/projects/${activeProjectId}/hours-summary?iterationId=${selectedIterationId}`,
         ),
         apiFetch<ProjectInfo>(`/projects/${activeProjectId}`),
         apiFetch<any[]>(`/projects/${activeProjectId}/iterations`),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setTasks(tList);
+      setAllProjectTasks(allTList);
       setRequirements(rList);
+      setAllProjectReqs(allRList);
       setHoursSummary(hSum);
       setProjects((prev) =>
         prev.map((p) => (p.id === activeProjectId ? { ...freshProj, iterations: iters } : p)),
       );
     } else if (nav === 'weekly') {
+      if (seq !== loadSeqRef.current) return;
       setTasks([]);
+      setAllProjectTasks([]);
       setRequirements([]);
+      setAllProjectReqs([]);
       setHoursSummary(null);
     } else {
       const qs = new URLSearchParams({
         scope: nav,
         domain: domainFilter,
         status: nav === 'history' ? 'DONE' : statusFilter,
-        ...(keyword.trim() ? { q: keyword.trim() } : {}),
+        ...(debouncedKeyword.trim() ? { q: debouncedKeyword.trim() } : {}),
       });
       const tList = await apiFetch<TaskInfo[]>(`/tasks?${qs.toString()}`);
+      if (seq !== loadSeqRef.current) return;
       setTasks(tList);
+      setAllProjectTasks([]);
       setRequirements([]);
+      setAllProjectReqs([]);
       setHoursSummary(null);
     }
   }, [
@@ -205,9 +251,9 @@ export const MainWorkspacePage: React.FC = () => {
     assigneeFilter,
     reqFilter,
     statusFilter,
-    keyword,
+    debouncedKeyword,
     reqStatusScope,
-    reqKeyword,
+    debouncedReqKeyword,
   ]);
 
   useEffect(() => {
@@ -218,20 +264,74 @@ export const MainWorkspacePage: React.FC = () => {
     loadWorkspaceData().catch((e) => setToastMsg(e.message));
   }, [loadWorkspaceData]);
 
-  const selectedTask = useMemo(
-    () => tasks.find((t) => t.id === selectedTaskId) || null,
-    [tasks, selectedTaskId],
+  const selectedTask = useMemo(() => {
+    if (!selectedTaskId) return null;
+    const found =
+      tasks.find((t) => t.id === selectedTaskId) ||
+      allProjectTasks.find((t) => t.id === selectedTaskId);
+    if (found) return found;
+    return selectedTaskFallback?.id === selectedTaskId ? selectedTaskFallback : null;
+  }, [tasks, allProjectTasks, selectedTaskId, selectedTaskFallback]);
+
+  const selectedTaskProject = useMemo(
+    () =>
+      activeProject ||
+      (selectedTask?.projectId ? projects.find((p) => p.id === selectedTask.projectId) || null : null),
+    [activeProject, selectedTask?.projectId, projects],
   );
+
+  const selectedTaskPerms = useMemo(
+    () => computeProjectPermissions(selectedTaskProject, user),
+    [selectedTaskProject, user],
+  );
+
+  // Load requirements for cross-project drawer view so linked requirement dropdown isn't empty
+  useEffect(() => {
+    if (!activeProject && selectedTaskProject) {
+      let cancelled = false;
+      apiFetch<RequirementInfo[]>(`/projects/${selectedTaskProject.id}/requirements`)
+        .then((list) => {
+          if (!cancelled) setCrossProjectReqs(list);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+    setCrossProjectReqs([]);
+  }, [activeProject, selectedTaskProject]);
+
+  const handleSelectTask = (t: TaskInfo) => {
+    setSelectedTaskId(t.id);
+    setSelectedTaskFallback(t);
+  };
+
+  const switchNav = (nextNav: NavKey) => {
+    setNav(nextNav);
+    setSelectedTaskId(null);
+    setSelectedTaskFallback(null);
+    setDomainFilter('ALL');
+    setAssigneeFilter('ALL');
+    setReqFilter('ALL');
+    setKeyword('');
+    setStatusFilter('ALL');
+  };
 
   const selectProject = (projId: string) => {
     setNav(`proj:${projId}`);
+    setSelectedTaskId(null);
+    setSelectedTaskFallback(null);
     setSelectedIterationId('ALL');
     setDomainFilter('ALL');
     setAssigneeFilter('ALL');
     setReqFilter('ALL');
+    setKeyword('');
+    setReqKeyword('');
   };
 
   const openNewTaskDialog = (presetReq?: RequirementInfo) => {
+    setNtStart(localTodayStr());
+    setNtEnd(localTodayStr(14));
     if (activeProject) {
       if (perms.creatableDomains.length === 0) {
         setToastMsg('当前角色仅可提交联调 Bug 或个人收集箱待办；新建研发任务需项目经理或领域负责人权限');
@@ -242,7 +342,9 @@ export const MainWorkspacePage: React.FC = () => {
       setNtMilestoneId(presetReq?.milestoneId || activeProject.milestones[0]?.id || '');
       setNtIterationId(
         presetReq?.iterationId ||
-          (selectedIterationId !== 'ALL' ? selectedIterationId : activeProject.iterations[0]?.id || ''),
+          (selectedIterationId !== 'ALL' && selectedIterationId !== 'UNASSIGNED'
+            ? selectedIterationId
+            : activeProject.iterations[0]?.id || ''),
       );
       setNtReqId(presetReq?.id || '');
       setNtAssigneeId(user?.id || '');
@@ -255,12 +357,13 @@ export const MainWorkspacePage: React.FC = () => {
   };
 
   const handleCreateProject = async () => {
-    if (!npName.trim()) return;
+    if (submittingDialog || !npName.trim()) return;
+    setSubmittingDialog(true);
     try {
       const created = await apiFetch<ProjectInfo>('/projects', {
         method: 'POST',
         body: JSON.stringify({
-          name: npName,
+          name: npName.trim(),
           description: npDesc,
           type: npType,
           startDate: npStart,
@@ -275,11 +378,14 @@ export const MainWorkspacePage: React.FC = () => {
       setToastMsg(`项目「${created.name}」已创建`);
     } catch (e: any) {
       setToastMsg(e.message);
+    } finally {
+      setSubmittingDialog(false);
     }
   };
 
   const handleCreateTask = async () => {
-    if (!ntTitle.trim()) return;
+    if (submittingDialog || !ntTitle.trim()) return;
+    setSubmittingDialog(true);
     try {
       const created = await apiFetch<TaskInfo>('/tasks', {
         method: 'POST',
@@ -301,30 +407,38 @@ export const MainWorkspacePage: React.FC = () => {
       });
       setNewTaskOpen(false);
       await loadWorkspaceData();
-      setSelectedTaskId(created.id);
+      handleSelectTask(created);
       setToastMsg(activeProject ? '任务已创建并同步甘特图' : '已存入您的个人收集箱');
     } catch (e: any) {
       setToastMsg(e.message);
+    } finally {
+      setSubmittingDialog(false);
     }
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     if (!activeProject) return;
-    const token = getStoredToken();
-    const url = `/api/projects/${activeProject.id}/export/csv?iterationId=${selectedIterationId}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
-    window.open(url, '_blank');
+    try {
+      await downloadWithAuth(
+        `/projects/${activeProject.id}/export/csv?iterationId=${encodeURIComponent(selectedIterationId)}`,
+        `${activeProject.name}_任务与工时台账.csv`,
+      );
+      setToastMsg('项目任务与工时 CSV 台账已导出');
+    } catch (e: any) {
+      setToastMsg(e.message || '导出 CSV 失败');
+    }
   };
 
   const activeProjects = projects.filter((p) => p.status !== 'ARCHIVED');
   const archivedProjects = projects.filter((p) => p.status === 'ARCHIVED');
-  const devAndBugTasks = tasks;
-  const onlyBugs = tasks.filter((t) => t.kind === 'BUG');
+  const allProjectBugs = allProjectTasks.filter((t) => t.kind === 'BUG');
+  const filteredBugs = tasks.filter((t) => t.kind === 'BUG');
 
   // Mobile Tab Routing Helper
   const handleMobileTabChange = (nextTab: 'today' | 'projects' | 'gantt' | 'profile') => {
     setMobileTab(nextTab);
     if (nextTab === 'today') {
-      setNav('today');
+      switchNav('today');
     } else if (nextTab === 'projects' || nextTab === 'gantt') {
       if (!activeProjectId && projects.length > 0) {
         const first = activeProjects[0] || projects[0];
@@ -333,6 +447,14 @@ export const MainWorkspacePage: React.FC = () => {
       setProjView(nextTab === 'gantt' ? 'gantt' : 'list');
     }
   };
+
+  const showMobileFab =
+    isMobile &&
+    mobileTab !== 'profile' &&
+    nav !== 'weekly' &&
+    nav !== 'history' &&
+    !(activeProject && activeProject.status === 'ARCHIVED') &&
+    (!activeProject || perms.creatableDomains.length > 0);
 
   return (
     <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', bgcolor: 'background.default' }}>
@@ -391,7 +513,7 @@ export const MainWorkspacePage: React.FC = () => {
                 <ListItemButton
                   key={item.key}
                   selected={nav === item.key}
-                  onClick={() => setNav(item.key)}
+                  onClick={() => switchNav(item.key)}
                   sx={{
                     borderRadius: 99,
                     mb: 0.3,
@@ -555,13 +677,23 @@ export const MainWorkspacePage: React.FC = () => {
                   </Typography>
                 </Box>
               </Box>
-              <Button variant="outlined" sx={{ bgcolor: '#fff' }} onClick={() => { setNav('weekly'); setMobileTab('today'); }}>
+              <Button
+                variant="outlined"
+                sx={{ bgcolor: '#fff' }}
+                onClick={() => {
+                  setProfName(user?.displayName || '');
+                  setProfileOpen(true);
+                }}
+              >
+                🔐 修改个人昵称与登录密码
+              </Button>
+              <Button variant="outlined" sx={{ bgcolor: '#fff' }} onClick={() => { switchNav('weekly'); setMobileTab('today'); }}>
                 📝 一键生成本周工作周报
               </Button>
-              <Button variant="outlined" sx={{ bgcolor: '#fff' }} onClick={() => { setNav('inbox'); setMobileTab('today'); }}>
+              <Button variant="outlined" sx={{ bgcolor: '#fff' }} onClick={() => { switchNav('inbox'); setMobileTab('today'); }}>
                 📥 查看个人收集箱（私密待办）
               </Button>
-              <Button variant="outlined" sx={{ bgcolor: '#fff' }} onClick={() => { setNav('history'); setMobileTab('today'); }}>
+              <Button variant="outlined" sx={{ bgcolor: '#fff' }} onClick={() => { switchNav('history'); setMobileTab('today'); }}>
                 🏛 查看全部已完成历史任务台账
               </Button>
               {(user?.isSystemAdmin || user?.canCreateProject) && (
@@ -594,7 +726,7 @@ export const MainWorkspacePage: React.FC = () => {
                   flexShrink: 0,
                 }}
               >
-                {/* Mobile Project Switcher Pills (only shown when expanded or when switching projects) */}
+                {/* Mobile Project Switcher Pills when expanded */}
                 {isMobile && headerExpanded && (mobileTab === 'projects' || mobileTab === 'gantt') && (
                   <Box sx={{ display: 'flex', gap: 0.8, overflowX: 'auto', pb: 0.3 }}>
                     {projects.map((p) => (
@@ -612,20 +744,41 @@ export const MainWorkspacePage: React.FC = () => {
 
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 0.8 }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
-                    <Typography variant={isMobile ? 'subtitle1' : 'h6'} fontWeight={700} noWrap sx={{ maxWidth: isMobile ? 190 : 'none' }}>
-                      {activeProject
-                        ? activeProject.name
-                        : {
-                            inbox: '📥 个人收集箱（仅自己可见）',
-                            today: '📅 今天 & 逾期预警',
-                            next7days: '🗓 最近 7 天排期',
-                            my: '👤 我负责的任务与 Bug',
-                            weekly: '📝 工作周报一键总结（个人 / 团队）',
-                            history: '🏛 已完成历史数据台账',
-                          }[nav as string]}
-                    </Typography>
+                    {/* Compact project dropdown on mobile even when header is collapsed */}
+                    {isMobile && !headerExpanded && activeProject ? (
+                      <TextField
+                        select
+                        size="small"
+                        value={activeProject.id}
+                        onChange={(e) => selectProject(e.target.value)}
+                        sx={{
+                          maxWidth: 195,
+                          '& .MuiSelect-select': { py: 0.35, fontSize: 13, fontWeight: 700 },
+                        }}
+                      >
+                        {projects.map((p) => (
+                          <MenuItem key={p.id} value={p.id}>
+                            {p.name}
+                            {p.status === 'ARCHIVED' ? ' (归档)' : ''}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+                    ) : (
+                      <Typography variant={isMobile ? 'subtitle1' : 'h6'} fontWeight={700} noWrap sx={{ maxWidth: isMobile ? 190 : 'none' }}>
+                        {activeProject
+                          ? activeProject.name
+                          : {
+                              inbox: '📥 个人收集箱（仅自己可见）',
+                              today: '📅 今天 & 逾期预警',
+                              next7days: '🗓 最近 7 天排期',
+                              my: '👤 我负责的任务与 Bug',
+                              weekly: '📝 工作周报一键总结（个人 / 团队）',
+                              history: '🏛 已完成历史数据台账',
+                            }[nav as string]}
+                      </Typography>
+                    )}
 
-                    {/* Compact Hours Pill when header is collapsed so user still sees Total & My hours at a glance */}
+                    {/* Compact Hours Pill when header is collapsed */}
                     {activeProject && !headerExpanded && hoursSummary && (
                       <Chip
                         size="small"
@@ -667,6 +820,27 @@ export const MainWorkspacePage: React.FC = () => {
                   </Box>
 
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
+                    {activeProject && !isMobile && (
+                      <>
+                        <Button size="small" variant="outlined" onClick={() => setMembersOpen(true)}>
+                          成员 ({activeProject.members.length})
+                        </Button>
+                        <Button size="small" variant="outlined" onClick={handleExportCsv}>
+                          导出 CSV
+                        </Button>
+                      </>
+                    )}
+                    {!isMobile && nav !== 'weekly' && nav !== 'history' && (
+                      <Button
+                        size="small"
+                        variant="contained"
+                        disabled={Boolean(activeProject && perms.creatableDomains.length === 0)}
+                        onClick={() => openNewTaskDialog()}
+                      >
+                        + 新建任务
+                      </Button>
+                    )}
+
                     <Button
                       size="small"
                       variant={headerExpanded ? 'outlined' : 'contained'}
@@ -693,16 +867,16 @@ export const MainWorkspacePage: React.FC = () => {
                         onChange={(_, v) => v && setProjView(v)}
                         sx={{
                           '& .MuiToggleButton-root': {
-                            px: 1.8,
-                            py: 0.5,
-                            fontSize: 13,
+                            px: 1.6,
+                            py: 0.45,
+                            fontSize: 12.5,
                           },
                         }}
                       >
                         <ToggleButton value="reqs">需求池</ToggleButton>
                         <ToggleButton value="list">任务清单</ToggleButton>
                         <ToggleButton value="gantt">甘特图</ToggleButton>
-                        <ToggleButton value="bugs">Bug({onlyBugs.length})</ToggleButton>
+                        <ToggleButton value="bugs">Bug({allProjectBugs.length})</ToggleButton>
                         <ToggleButton value="stats">工时统计</ToggleButton>
                       </ToggleButtonGroup>
                     )}
@@ -716,7 +890,11 @@ export const MainWorkspacePage: React.FC = () => {
                     size="small"
                     exclusive
                     value={projView}
-                    onChange={(_, v) => v && setProjView(v)}
+                    onChange={(_, v) => {
+                      if (!v) return;
+                      setProjView(v);
+                      setMobileTab(v === 'gantt' ? 'gantt' : 'projects');
+                    }}
                     sx={{
                       '& .MuiToggleButton-root': {
                         px: 0.6,
@@ -728,7 +906,7 @@ export const MainWorkspacePage: React.FC = () => {
                     <ToggleButton value="reqs">需求池</ToggleButton>
                     <ToggleButton value="list">清单</ToggleButton>
                     <ToggleButton value="gantt">甘特图</ToggleButton>
-                    <ToggleButton value="bugs">Bug({onlyBugs.length})</ToggleButton>
+                    <ToggleButton value="bugs">Bug({allProjectBugs.length})</ToggleButton>
                     <ToggleButton value="stats">工时</ToggleButton>
                   </ToggleButtonGroup>
                 )}
@@ -744,6 +922,7 @@ export const MainWorkspacePage: React.FC = () => {
                         canManage={perms.canManageIterations}
                         onSelect={setSelectedIterationId}
                         onChanged={loadWorkspaceData}
+                        onNotify={setToastMsg}
                       />
                     )}
 
@@ -760,7 +939,8 @@ export const MainWorkspacePage: React.FC = () => {
                       />
                     )}
 
-                    {(!activeProject && nav !== 'weekly' || (activeProject && projView !== 'reqs' && projView !== 'stats')) && (
+                    {((!activeProject && nav !== 'weekly') ||
+                      (activeProject && projView !== 'reqs' && projView !== 'stats')) && (
                       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.7, flexWrap: 'wrap' }}>
                           {(['ALL', 'PRODUCT', 'UI', 'FRONTEND', 'BACKEND', 'INTEGRATION', 'GENERAL'] as const).map(
@@ -779,7 +959,7 @@ export const MainWorkspacePage: React.FC = () => {
                             <Chip
                               size="small"
                               color="primary"
-                              label={`人员筛选 ✕`}
+                              label="人员筛选 ✕"
                               onClick={() => setAssigneeFilter('ALL')}
                             />
                           )}
@@ -787,7 +967,7 @@ export const MainWorkspacePage: React.FC = () => {
                             <Chip
                               size="small"
                               color="secondary"
-                              label={`需求筛选 ✕`}
+                              label="需求筛选 ✕"
                               onClick={() => setReqFilter('ALL')}
                             />
                           )}
@@ -813,28 +993,16 @@ export const MainWorkspacePage: React.FC = () => {
                           )}
                         </Box>
 
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }}>
-                          {activeProject && (
-                            <>
-                              <Button size="small" variant="outlined" onClick={() => setMembersOpen(true)}>
-                                成员与角色 ({activeProject.members.length})
-                              </Button>
-                              <Button size="small" variant="outlined" onClick={handleExportCsv}>
-                                导出 CSV
-                              </Button>
-                            </>
-                          )}
-                          {!isMobile && (
-                            <Button
-                              size="small"
-                              variant="contained"
-                              disabled={Boolean(activeProject && perms.creatableDomains.length === 0)}
-                              onClick={() => openNewTaskDialog()}
-                            >
-                              + 新建任务
+                        {isMobile && activeProject && (
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }}>
+                            <Button size="small" variant="outlined" onClick={() => setMembersOpen(true)}>
+                              成员与角色 ({activeProject.members.length})
                             </Button>
-                          )}
-                        </Box>
+                            <Button size="small" variant="outlined" onClick={handleExportCsv}>
+                              导出 CSV
+                            </Button>
+                          </Box>
+                        )}
                       </Box>
                     )}
                   </>
@@ -848,16 +1016,13 @@ export const MainWorkspacePage: React.FC = () => {
                 ) : !activeProject ? (
                   <TaskListBoard
                     project={null}
-                    tasks={devAndBugTasks}
+                    tasks={tasks}
                     selectedTaskId={selectedTaskId}
+                    isHistoryView={nav === 'history'}
                     canEditPhases={false}
-                    canCheckTask={(t) =>
-                      !t.projectId
-                        ? t.creatorId === user?.id
-                        : t.assigneeId === user?.id || Boolean(user?.isSystemAdmin)
-                    }
-                    canDirectCloseBug={() => Boolean(user?.isSystemAdmin)}
-                    onSelectTask={(t) => setSelectedTaskId(t.id)}
+                    canCheckTask={(t) => getTaskPerms(t).canUpdateExecution(t)}
+                    canDirectCloseBug={(t) => getTaskPerms(t).canVerifyOrCloseBug(t)}
+                    onSelectTask={handleSelectTask}
                     onChanged={loadWorkspaceData}
                     onNotify={setToastMsg}
                   />
@@ -865,7 +1030,7 @@ export const MainWorkspacePage: React.FC = () => {
                   <RequirementsBoard
                     project={activeProject}
                     requirements={requirements}
-                    tasks={devAndBugTasks}
+                    tasks={allProjectTasks}
                     selectedIterationId={selectedIterationId}
                     canManageRequirements={perms.canManageRequirements}
                     canCreateTask={perms.creatableDomains.length > 0}
@@ -873,23 +1038,24 @@ export const MainWorkspacePage: React.FC = () => {
                     searchQuery={reqKeyword}
                     onStatusScopeChange={setReqStatusScope}
                     onSearchChange={setReqKeyword}
-                    onSelectTask={(t) => setSelectedTaskId(t.id)}
+                    onSelectTask={handleSelectTask}
                     onDecomposeTask={(req) => openNewTaskDialog(req)}
                     onFocusInGantt={(reqId) => {
                       setReqFilter(reqId);
                       setProjView('gantt');
                     }}
                     onChanged={loadWorkspaceData}
+                    onNotify={setToastMsg}
                   />
                 ) : projView === 'list' ? (
                   <TaskListBoard
                     project={activeProject}
-                    tasks={devAndBugTasks}
+                    tasks={tasks}
                     selectedTaskId={selectedTaskId}
                     canEditPhases={perms.canEditPhases}
                     canCheckTask={perms.canUpdateExecution}
                     canDirectCloseBug={perms.canVerifyOrCloseBug}
-                    onSelectTask={(t) => setSelectedTaskId(t.id)}
+                    onSelectTask={handleSelectTask}
                     onFilterRequirement={(rid) => setReqFilter(rid)}
                     onChanged={loadWorkspaceData}
                     onNotify={setToastMsg}
@@ -898,17 +1064,17 @@ export const MainWorkspacePage: React.FC = () => {
                   isMobile ? (
                     <MobileDualGantt
                       project={activeProject}
-                      tasks={devAndBugTasks}
-                      onSelectTask={(t) => setSelectedTaskId(t.id)}
+                      tasks={tasks}
+                      onSelectTask={handleSelectTask}
                     />
                   ) : (
                     <LongSpanGantt
                       project={activeProject}
-                      tasks={devAndBugTasks}
-                      requirements={requirements}
+                      tasks={tasks}
+                      requirements={allProjectReqs}
                       selectedTaskId={selectedTaskId}
                       canDragDomain={perms.canManageDomain}
-                      onSelectTask={(t) => setSelectedTaskId(t.id)}
+                      onSelectTask={handleSelectTask}
                       onChanged={loadWorkspaceData}
                       onNotify={setToastMsg}
                     />
@@ -916,22 +1082,22 @@ export const MainWorkspacePage: React.FC = () => {
                 ) : projView === 'bugs' ? (
                   <BugTrackerBoard
                     project={activeProject}
-                    bugs={onlyBugs}
-                    allDevTasks={devAndBugTasks.filter((t) => t.kind === 'TASK')}
-                    requirements={requirements}
+                    bugs={filteredBugs}
+                    allDevTasks={allProjectTasks.filter((t) => t.kind === 'TASK')}
+                    requirements={allProjectReqs}
                     users={directory}
                     selectedIterationId={selectedIterationId}
                     canSubmitBug={perms.canSubmitBug}
                     canVerifyOrCloseBug={perms.canVerifyOrCloseBug}
                     canUpdateBugExec={perms.canUpdateExecution}
-                    onSelectBug={(b) => setSelectedTaskId(b.id)}
+                    onSelectBug={handleSelectTask}
                     onChanged={loadWorkspaceData}
                     onNotify={setToastMsg}
                   />
                 ) : (
                   <ProjectStatsPanel
                     summary={hoursSummary}
-                    tasks={devAndBugTasks}
+                    tasks={allProjectTasks}
                     currentUserId={user?.id || ''}
                   />
                 )}
@@ -944,7 +1110,7 @@ export const MainWorkspacePage: React.FC = () => {
       {/* Mobile FAB & Bottom Navigation Bar (M3) */}
       {isMobile && (
         <>
-          {mobileTab !== 'profile' && (
+          {showMobileFab && (
             <Fab
               size="medium"
               color="primary"
@@ -971,23 +1137,26 @@ export const MainWorkspacePage: React.FC = () => {
       {/* Task / Bug Detail Drawer (PC Right Drawer / Mobile Bottom Sheet) */}
       <TaskDetailDrawer
         task={selectedTask}
-        project={
-          activeProject ||
-          (selectedTask?.projectId ? projects.find((p) => p.id === selectedTask.projectId) || null : null)
-        }
-        allProjectTasks={devAndBugTasks}
-        requirements={requirements}
+        project={selectedTaskProject}
+        allProjectTasks={activeProject ? allProjectTasks : []}
+        requirements={activeProject ? allProjectReqs : crossProjectReqs}
         users={directory}
+        creatableDomains={selectedTaskPerms.creatableDomains}
         canFullEdit={
           selectedTask
             ? !selectedTask.projectId
               ? selectedTask.creatorId === user?.id
-              : perms.canManageDomain(selectedTask.domain)
+              : selectedTaskPerms.canManageDomain(selectedTask.domain)
             : false
         }
-        canExecEdit={selectedTask ? perms.canUpdateExecution(selectedTask) : false}
-        canVerifyBug={selectedTask ? perms.canVerifyOrCloseBug(selectedTask) : false}
-        onClose={() => setSelectedTaskId(null)}
+        canTriageBug={selectedTask ? selectedTaskPerms.canTriageBug(selectedTask) : false}
+        canExecEdit={selectedTask ? selectedTaskPerms.canUpdateExecution(selectedTask) : false}
+        canVerifyBug={selectedTask ? selectedTaskPerms.canVerifyOrCloseBug(selectedTask) : false}
+        canDelete={selectedTask ? selectedTaskPerms.canDeleteTask(selectedTask) : false}
+        onClose={() => {
+          setSelectedTaskId(null);
+          setSelectedTaskFallback(null);
+        }}
         onUpdated={loadWorkspaceData}
         onNotify={setToastMsg}
       />
@@ -1054,8 +1223,8 @@ export const MainWorkspacePage: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setNewProjOpen(false)}>取消</Button>
-          <Button variant="contained" onClick={handleCreateProject}>
-            创建项目
+          <Button variant="contained" disabled={submittingDialog} onClick={handleCreateProject}>
+            {submittingDialog ? '创建中...' : '创建项目'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1114,7 +1283,7 @@ export const MainWorkspacePage: React.FC = () => {
                   onChange={(e) => setNtReqId(e.target.value)}
                 >
                   <MenuItem value="">无关联需求</MenuItem>
-                  {requirements.map((r) => (
+                  {allProjectReqs.map((r) => (
                     <MenuItem key={r.id} value={r.id}>
                       [{r.code}] {r.title}
                     </MenuItem>
@@ -1204,14 +1373,14 @@ export const MainWorkspacePage: React.FC = () => {
               type="number"
               size="small"
               value={ntEst}
-              onChange={(e) => setNtEst(Number(e.target.value) || 0)}
+              onChange={(e) => setNtEst(Math.max(0, Number(e.target.value) || 0))}
             />
           </Box>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setNewTaskOpen(false)}>取消</Button>
-          <Button variant="contained" onClick={handleCreateTask}>
-            确认创建
+          <Button variant="contained" disabled={submittingDialog} onClick={handleCreateTask}>
+            {submittingDialog ? '创建中...' : '确认创建'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1229,13 +1398,22 @@ export const MainWorkspacePage: React.FC = () => {
           <Button
             variant="outlined"
             size="small"
+            disabled={submittingDialog}
             onClick={async () => {
-              await apiFetch('/auth/profile', {
-                method: 'PATCH',
-                body: JSON.stringify({ displayName: profName }),
-              });
-              await refreshMe();
-              setToastMsg('昵称已更新');
+              if (!profName.trim()) return;
+              setSubmittingDialog(true);
+              try {
+                await apiFetch('/auth/profile', {
+                  method: 'PATCH',
+                  body: JSON.stringify({ displayName: profName.trim() }),
+                });
+                await refreshMe();
+                setToastMsg('昵称已更新');
+              } catch (e: any) {
+                setToastMsg(e.message);
+              } finally {
+                setSubmittingDialog(false);
+              }
             }}
           >
             保存昵称
@@ -1249,7 +1427,7 @@ export const MainWorkspacePage: React.FC = () => {
             onChange={(e) => setOldPw(e.target.value)}
           />
           <TextField
-            label="新密码（至少 6 位）"
+            label="新密码（8~72位，需同时包含字母与数字）"
             type="password"
             size="small"
             value={newPw}
@@ -1258,17 +1436,24 @@ export const MainWorkspacePage: React.FC = () => {
           <Button
             variant="outlined"
             size="small"
+            disabled={submittingDialog}
             onClick={async () => {
+              setSubmittingDialog(true);
               try {
-                await apiFetch('/auth/password', {
+                const res = await apiFetch<{ message: string; accessToken?: string }>('/auth/password', {
                   method: 'PATCH',
                   body: JSON.stringify({ oldPassword: oldPw, newPassword: newPw }),
                 });
+                if (res.accessToken && user) {
+                  loginWithToken(res.accessToken, user);
+                }
                 setOldPw('');
                 setNewPw('');
-                setToastMsg('密码修改成功');
+                setToastMsg(res.message || '密码修改成功，旧设备登录态已自动失效');
               } catch (e: any) {
                 setToastMsg(e.message);
+              } finally {
+                setSubmittingDialog(false);
               }
             }}
           >
@@ -1285,7 +1470,7 @@ export const MainWorkspacePage: React.FC = () => {
 
       <Snackbar
         open={Boolean(toastMsg)}
-        autoHideDuration={2800}
+        autoHideDuration={3000}
         onClose={() => setToastMsg(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >

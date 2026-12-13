@@ -13,6 +13,7 @@ describe('ReportsService (Weekly Work Summary Generator)', () => {
         findUnique: jest.fn(async () => null),
       },
       task: {
+        count: jest.fn(async () => 0),
         findMany: jest.fn(async () => [
           {
             id: 't-done',

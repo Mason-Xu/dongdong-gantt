@@ -1,0 +1,14 @@
+{$PUBLIC_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        # 强制浏览器始终使用 HTTPS (HSTS)
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+
+    reverse_proxy frontend:80 {
+        header_up X-Forwarded-Proto https
+        header_up X-Real-IP {remote_host}
+    }
+}

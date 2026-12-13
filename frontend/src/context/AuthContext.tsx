@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, getStoredToken, setStoredToken } from '../api/client';
+import { ApiError, apiFetch, getStoredToken, setStoredToken } from '../api/client';
 import { UserInfo } from '../types/models';
 
 interface AuthContextValue {
@@ -32,9 +32,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const me = await apiFetch<UserInfo>('/auth/me');
       setUser(me);
-    } catch {
-      setStoredToken(null);
-      setUser(null);
+    } catch (err) {
+      // Only clear stored token on explicit auth failures (401/403), not transient 502/network glitches
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setStoredToken(null);
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -53,6 +56,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    apiFetch('/auth/logout', { method: 'POST' }).catch(() => {});
     setStoredToken(null);
     setUser(null);
   };

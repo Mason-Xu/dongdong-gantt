@@ -1,0 +1,35 @@
+# 公网生产部署覆盖配置：启用 Caddy 自动申请 Let's Encrypt HTTPS 证书 + 强制 HSTS + 关闭明文 8080 暴露
+# 使用方法：
+#   1. 运行 ./scripts/init-env.sh 生成高强度 .env（并填写 PUBLIC_DOMAIN=your.domain.com）
+#   2. 确保域名 A 记录指向服务器公网 IP，且云安全组仅放行 80、443、SSH
+#   3. 执行：docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+
+services:
+  backend:
+    environment:
+      NODE_ENV: production
+      SEED_DEMO: "false"
+      COOKIE_SECURE: "true"
+      TRUST_PROXY_HOPS: "2"
+
+  frontend:
+    # 生产模式下仅对内网 Caddy 暴露，关闭宿主机明文端口暴露
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: dongdong-caddy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - frontend
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?请在 .env 中配置公网域名 PUBLIC_DOMAIN，例如 gantt.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy_data:/data
+      - ./data/caddy_config:/config

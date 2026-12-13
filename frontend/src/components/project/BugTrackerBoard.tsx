@@ -25,6 +25,7 @@ import {
   TaskInfo,
   UserInfo,
 } from '../../types/models';
+import { localTodayStr } from '../../utils/date';
 
 interface Props {
   project: ProjectInfo;
@@ -65,21 +66,52 @@ export const BugTrackerBoard: React.FC<Props> = ({
   const [assigneeId, setAssigneeId] = useState('');
   const [requirementId, setRequirementId] = useState('');
   const [relatedTaskId, setRelatedTaskId] = useState('');
-  const [endDate, setEndDate] = useState(new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
+  const [phaseId, setPhaseId] = useState('');
+  const [milestoneId, setMilestoneId] = useState('');
+  const [endDate, setEndDate] = useState(localTodayStr(3));
   const [files, setFiles] = useState<AttachmentInfo[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+
+  const openBugDialog = () => {
+    setTitle('');
+    setDescription('');
+    setSeverity('P1');
+    setDomain('BACKEND');
+    setAssigneeId('');
+    setRequirementId('');
+    setRelatedTaskId('');
+    setPhaseId(
+      project.type === 'CONTRACT'
+        ? project.phases.find((p) => p.status === 'IN_PROGRESS')?.id || project.phases[2]?.id || project.phases[0]?.id || ''
+        : '',
+    );
+    setMilestoneId(
+      project.type === 'NON_CONTRACT'
+        ? project.milestones.find((m) => m.status === 'IN_PROGRESS')?.id || project.milestones[0]?.id || ''
+        : '',
+    );
+    setEndDate(localTodayStr(3));
+    setFiles([]);
+    setDialogOpen(true);
+  };
 
   const handleUpload = async (fileList: FileList | File[]) => {
-    const uploaded: AttachmentInfo[] = [];
-    for (const f of Array.from(fileList)) {
-      const att = await uploadAttachment(f);
-      uploaded.push(att);
+    try {
+      const uploaded: AttachmentInfo[] = [];
+      for (const f of Array.from(fileList)) {
+        const att = await uploadAttachment(f);
+        uploaded.push(att);
+      }
+      setFiles((prev) => [...prev, ...uploaded]);
+      onNotify(`已上传 ${uploaded.length} 个截图/附件`);
+    } catch (e: any) {
+      onNotify(e.message || '上传附件失败');
     }
-    setFiles((prev) => [...prev, ...uploaded]);
-    onNotify(`已上传 ${uploaded.length} 个截图/附件`);
   };
 
   const handleCreateBug = async () => {
-    if (!title.trim()) return;
+    if (submitting || !title.trim()) return;
+    setSubmitting(true);
     try {
       await apiFetch('/tasks', {
         method: 'POST',
@@ -89,15 +121,17 @@ export const BugTrackerBoard: React.FC<Props> = ({
             selectedIterationId !== 'ALL' && selectedIterationId !== 'UNASSIGNED'
               ? selectedIterationId
               : project.iterations.find((i) => i.status === 'ACTIVE')?.id || null,
+          phaseId: project.type === 'CONTRACT' ? phaseId || null : null,
+          milestoneId: project.type === 'NON_CONTRACT' ? milestoneId || null : null,
           kind: 'BUG',
           severity,
           domain,
-          title,
+          title: title.trim(),
           description,
           assigneeId: assigneeId || null,
           requirementId: requirementId || null,
           relatedTaskId: relatedTaskId || null,
-          startDate: new Date().toISOString().slice(0, 10),
+          startDate: localTodayStr(),
           endDate: endDate || null,
           priority: severity === 'P0' || severity === 'P1' ? 'HIGH' : 'MEDIUM',
           estimatedHours: 2,
@@ -105,13 +139,12 @@ export const BugTrackerBoard: React.FC<Props> = ({
         }),
       });
       setDialogOpen(false);
-      setTitle('');
-      setDescription('');
-      setFiles([]);
       onChanged();
       onNotify('Bug 已提交并自动同步至修复人的待办清单');
     } catch (e: any) {
       onNotify(e.message);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -162,7 +195,7 @@ export const BugTrackerBoard: React.FC<Props> = ({
           color="error"
           size="small"
           disabled={!canSubmitBug}
-          onClick={() => setDialogOpen(true)}
+          onClick={openBugDialog}
         >
           + 提交联调/测试 Bug（全员可提 · 支持贴图）
         </Button>
@@ -399,6 +432,37 @@ export const BugTrackerBoard: React.FC<Props> = ({
                 </MenuItem>
               ))}
             </TextField>
+            {project.type === 'CONTRACT' ? (
+              <TextField
+                select
+                label="所属阶段"
+                size="small"
+                value={phaseId}
+                onChange={(e) => setPhaseId(e.target.value)}
+              >
+                <MenuItem value="">不指定</MenuItem>
+                {project.phases.map((ph) => (
+                  <MenuItem key={ph.id} value={ph.id}>
+                    {ph.stepOrder}. {ph.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            ) : (
+              <TextField
+                select
+                label="关联里程碑"
+                size="small"
+                value={milestoneId}
+                onChange={(e) => setMilestoneId(e.target.value)}
+              >
+                <MenuItem value="">不指定</MenuItem>
+                {project.milestones.map((ms) => (
+                  <MenuItem key={ms.id} value={ms.id}>
+                    {ms.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
           </Box>
 
           <Box>
@@ -408,7 +472,10 @@ export const BugTrackerBoard: React.FC<Props> = ({
                 type="file"
                 hidden
                 multiple
-                onChange={(e) => e.target.files && handleUpload(e.target.files)}
+                onChange={(e) => {
+                  if (e.target.files) handleUpload(e.target.files);
+                  e.target.value = '';
+                }}
               />
             </Button>
             <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap', mt: 1 }}>
@@ -425,8 +492,8 @@ export const BugTrackerBoard: React.FC<Props> = ({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialogOpen(false)}>取消</Button>
-          <Button variant="contained" color="error" onClick={handleCreateBug}>
-            确认提交 Bug
+          <Button variant="contained" color="error" disabled={submitting} onClick={handleCreateBug}>
+            {submitting ? '提交中...' : '确认提交 Bug'}
           </Button>
         </DialogActions>
       </Dialog>

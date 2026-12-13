@@ -1,6 +1,7 @@
 import { JwtService } from '@nestjs/jwt';
 import { AuthService } from '../auth/auth.module';
 import { PermissionService } from '../common/permissions/permission.service';
+import { RateLimitService } from '../common/security/rate-limit.service';
 import { ProjectsService } from './projects.module';
 
 describe('AuthService & ProjectsService Hours Summary', () => {
@@ -13,16 +14,18 @@ describe('AuthService & ProjectsService Hours Summary', () => {
         ),
         count: jest.fn(async () => users.length),
         create: jest.fn(async ({ data }) => {
-          const u = { id: `u-${users.length + 1}`, ...data, createdAt: new Date(), updatedAt: new Date() };
+          const u = { id: `u-${users.length + 1}`, tokenVersion: 0, ...data, createdAt: new Date(), updatedAt: new Date() };
           users.push(u);
           return u;
         }),
       },
+      $executeRaw: jest.fn(async () => 1),
       $transaction: jest.fn(async (fn: any) => fn(mockPrisma)),
     };
 
     const jwt = new JwtService({ secret: 'test-secret' });
-    const auth = new AuthService(mockPrisma, jwt);
+    const rateLimit = new RateLimitService();
+    const auth = new AuthService(mockPrisma, jwt, rateLimit);
 
     const first = await auth.register({
       email: 'admin@team.com',
@@ -44,6 +47,7 @@ describe('AuthService & ProjectsService Hours Summary', () => {
     expect(second.pendingApproval).toBe(true);
     expect(second.user.status).toBe('PENDING');
     expect(second.user.isSystemAdmin).toBe(false);
+    rateLimit.onModuleDestroy();
   });
 
   it('aggregates Project Total hours, My hours, Per-Member hours, and Per-Domain hours accurately', async () => {

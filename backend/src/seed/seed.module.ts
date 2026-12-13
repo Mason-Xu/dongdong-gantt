@@ -10,7 +10,13 @@ export class SeedService implements OnApplicationBootstrap {
   constructor(private readonly prisma: PrismaService) {}
 
   async onApplicationBootstrap() {
-    if (process.env.SEED_DEMO === 'false') return;
+    // Fail-closed: ONLY seed demo data when explicitly enabled via SEED_DEMO=true
+    if (process.env.SEED_DEMO !== 'true') return;
+    if (process.env.NODE_ENV === 'production') {
+      this.logger.warn(
+        '[SECURITY WARNING] SEED_DEMO=true 已在生产环境开启！公网部署前请务必改为 SEED_DEMO=false 并修改/停用默认演示账号！',
+      );
+    }
     try {
       const userCount = await this.prisma.user.count();
       if (userCount > 0) return;

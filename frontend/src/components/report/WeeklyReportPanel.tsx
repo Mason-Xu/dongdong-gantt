@@ -13,6 +13,7 @@ import {
 import { apiFetch } from '../../api/client';
 import { DOMAIN_STYLE } from '../../theme/m3Theme';
 import { ProjectInfo } from '../../types/models';
+import { copyTextReliable } from '../../utils/date';
 
 interface ReportItem {
   id: string;
@@ -91,6 +92,7 @@ export const WeeklyReportPanel: React.FC<Props> = ({ projects, onNotify }) => {
   const [loading, setLoading] = useState(false);
 
   const loadReport = useCallback(async () => {
+    if (scope === 'project' && (!projectId || projectId === 'ALL')) return;
     setLoading(true);
     try {
       const qs = new URLSearchParams({
@@ -125,21 +127,28 @@ export const WeeklyReportPanel: React.FC<Props> = ({ projects, onNotify }) => {
   };
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(editableMd);
+    const ok = await copyTextReliable(editableMd);
+    if (ok) {
       onNotify('周报 Markdown 已复制到剪贴板，可直接粘贴至钉钉 / 飞书 / 企微');
-    } catch {
-      onNotify('请手动全选文本框复制');
+    } else {
+      onNotify('当前浏览器环境受限，请手动全选文本框复制');
     }
   };
 
   const handleDownloadMd = () => {
     const blob = new Blob([editableMd], { type: 'text/markdown;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `工作周报_${startDate}_${endDate}.md`;
-    a.click();
-    onNotify('周报 .md 文件已导出');
+    const url = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `工作周报_${startDate}_${endDate}.md`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      onNotify('周报 .md 文件已导出');
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
   };
 
   const renderSection = (title: string, items: ReportItem[], color: string) => (
@@ -213,6 +222,10 @@ export const WeeklyReportPanel: React.FC<Props> = ({ projects, onNotify }) => {
               value={scope}
               onChange={(_, v) => {
                 if (!v) return;
+                if (v === 'project' && projects.length === 0) {
+                  onNotify('暂无可统计的项目，请先新建项目');
+                  return;
+                }
                 setScope(v);
                 if (v === 'project' && projectId === 'ALL' && projects[0]) {
                   setProjectId(projects[0].id);
@@ -221,14 +234,16 @@ export const WeeklyReportPanel: React.FC<Props> = ({ projects, onNotify }) => {
               sx={{ bgcolor: '#fff' }}
             >
               <ToggleButton value="me">我的个人周报</ToggleButton>
-              <ToggleButton value="project">项目团队周报</ToggleButton>
+              <ToggleButton value="project" disabled={projects.length === 0}>
+                项目团队周报
+              </ToggleButton>
             </ToggleButtonGroup>
 
             <TextField
               select
               size="small"
               label="项目范围"
-              value={projectId}
+              value={scope === 'project' && projectId === 'ALL' ? '' : projectId}
               onChange={(e) => setProjectId(e.target.value)}
               sx={{ minWidth: 200 }}
             >

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Box, Button, Chip, Paper, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { DOMAIN_STYLE } from '../../theme/m3Theme';
 import { ProjectInfo, TaskInfo } from '../../types/models';
+import { localTodayStr } from '../../utils/date';
 
 interface Props {
   project: ProjectInfo;
@@ -26,27 +27,71 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
   const [wideAxis, setWideAxis] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const scheduled = tasks.filter((t) => Boolean(t.startDate && t.endDate));
-  const totalProjectDays = Math.max(1, diffDays(project.startDate, project.endDate) + 1);
-  const todayPct = Math.max(0, Math.min(100, (diffDays(project.startDate, todayStr) / totalProjectDays) * 100));
+  const todayStr = localTodayStr();
+  const scheduled = useMemo(() => tasks.filter((t) => Boolean(t.startDate && t.endDate)), [tasks]);
 
-  const groups =
-    project.type === 'CONTRACT'
-      ? project.phases.map((ph) => ({
+  // Compute safe timeline min/max covering project bounds AND all scheduled tasks
+  const { boundStart, boundEnd, totalSpanDays } = useMemo(() => {
+    let minStr = project.startDate;
+    let maxStr = project.endDate;
+    for (const t of scheduled) {
+      if (t.startDate && t.startDate < minStr) minStr = t.startDate;
+      if (t.endDate && t.endDate > maxStr) maxStr = t.endDate;
+    }
+    return {
+      boundStart: minStr,
+      boundEnd: maxStr,
+      totalSpanDays: Math.max(1, diffDays(minStr, maxStr) + 1),
+    };
+  }, [project.startDate, project.endDate, scheduled]);
+
+  const todayPct = Math.max(0, Math.min(100, (diffDays(boundStart, todayStr) / totalSpanDays) * 100));
+
+  const groups = useMemo(() => {
+    const out: Array<{ id: string; title: string; start: string; end: string; items: TaskInfo[] }> = [];
+    if (project.type === 'CONTRACT') {
+      project.phases.forEach((ph) => {
+        out.push({
           id: ph.id,
           title: `${ph.stepOrder}. ${ph.name}`,
           start: ph.startDate,
           end: ph.endDate,
           items: scheduled.filter((t) => t.phaseId === ph.id),
-        }))
-      : project.iterations.map((it) => ({
+        });
+      });
+      const unphased = scheduled.filter((t) => !t.phaseId);
+      if (unphased.length > 0) {
+        out.push({
+          id: 'unphased',
+          title: '未归入阶段 / 联调 Bug',
+          start: boundStart,
+          end: boundEnd,
+          items: unphased,
+        });
+      }
+    } else {
+      project.iterations.forEach((it) => {
+        out.push({
           id: it.id,
           title: it.name,
           start: it.startDate,
           end: it.endDate,
           items: scheduled.filter((t) => t.iterationId === it.id),
-        }));
+        });
+      });
+      const uniter = scheduled.filter((t) => !t.iterationId);
+      if (uniter.length > 0) {
+        out.push({
+          id: 'uniter',
+          title: '未分配迭代任务',
+          start: boundStart,
+          end: boundEnd,
+          items: uniter,
+        });
+      }
+    }
+    return out;
+  }, [project, scheduled, boundStart, boundEnd]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.2 }}>
@@ -66,22 +111,44 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.2 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', px: 0.5 }} className="tnum">
             <Typography variant="caption" color="text.secondary">
-              全周期：{project.startDate} ~ {project.endDate}（{totalProjectDays}天）
+              全周期：{boundStart} ~ {boundEnd}（{totalSpanDays}天）
             </Typography>
             <Typography variant="caption" color="error.main" fontWeight={700}>
               红线 = 今日
             </Typography>
           </Box>
 
+          {/* Show Non-Contract Milestones clearly on mobile too */}
+          {project.type === 'NON_CONTRACT' && project.milestones.length > 0 && (
+            <Paper sx={{ p: 1.2, border: '1px solid', borderColor: 'divider' }}>
+              <Typography variant="caption" fontWeight={700} sx={{ color: '#6b21a8', display: 'block', mb: 0.6 }}>
+                ◆ 项目关键里程碑节点 ({project.milestones.length})
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap' }}>
+                {project.milestones.map((ms) => (
+                  <Chip
+                    key={ms.id}
+                    size="small"
+                    className="tnum"
+                    label={`◆ ${ms.name} · ${ms.targetDate.slice(5)}`}
+                    color={ms.status === 'COMPLETED' ? 'success' : 'secondary'}
+                    variant="outlined"
+                    sx={{ fontSize: 11 }}
+                  />
+                ))}
+              </Box>
+            </Paper>
+          )}
+
           {groups.map((g, idx) => {
             const isOpen = openGroups[g.id] ?? idx === 0;
-            const leftPct = Math.max(0, (diffDays(project.startDate, g.start) / totalProjectDays) * 100);
-            const widthPct = Math.max(4, ((diffDays(g.start, g.end) + 1) / totalProjectDays) * 100);
+            const leftPct = Math.max(0, Math.min(96, (diffDays(boundStart, g.start) / totalSpanDays) * 100));
+            const widthPct = Math.max(4, Math.min(100 - leftPct, ((diffDays(g.start, g.end) + 1) / totalSpanDays) * 100));
             const avg = g.items.length
               ? Math.round(g.items.reduce((s, t) => s + t.progress, 0) / g.items.length)
               : 0;
-            const gEst = g.items.reduce((s, t) => s + t.estimatedHours, 0);
-            const gAct = g.items.reduce((s, t) => s + t.actualHours, 0);
+            const gEst = +g.items.reduce((s, t) => s + t.estimatedHours, 0).toFixed(1);
+            const gAct = +g.items.reduce((s, t) => s + t.actualHours, 0).toFixed(1);
 
             return (
               <Paper key={g.id} sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
@@ -119,15 +186,17 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
                     >
                       <Box sx={{ width: `${avg}%`, height: '100%', bgcolor: 'primary.main', borderRadius: 99 }} />
                     </Box>
-                    <Box sx={{ position: 'absolute', left: `${todayPct}%`, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main' }} />
+                    {todayStr >= boundStart && todayStr <= boundEnd && (
+                      <Box sx={{ position: 'absolute', left: `${todayPct}%`, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main' }} />
+                    )}
                   </Box>
                 </Box>
 
                 {isOpen && g.items.length > 0 && (
                   <Box sx={{ p: 1.2, bgcolor: '#fafcff', borderTop: '1px solid #eef2f6', display: 'flex', flexDirection: 'column', gap: 1 }}>
                     {g.items.map((t) => {
-                      const tl = Math.max(0, (diffDays(project.startDate, t.startDate!) / totalProjectDays) * 100);
-                      const tw = Math.max(4, ((diffDays(t.startDate!, t.endDate!) + 1) / totalProjectDays) * 100);
+                      const tl = Math.max(0, Math.min(96, (diffDays(boundStart, t.startDate!) / totalSpanDays) * 100));
+                      const tw = Math.max(4, Math.min(100 - tl, ((diffDays(t.startDate!, t.endDate!) + 1) / totalSpanDays) * 100));
                       const dom = DOMAIN_STYLE[t.domain] || DOMAIN_STYLE.GENERAL;
                       const overdue = t.status !== 'DONE' && t.endDate! < todayStr;
                       return (
@@ -138,6 +207,7 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
                         >
                           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
                             <Typography variant="caption" fontWeight={700} noWrap>
+                              {t.kind === 'BUG' ? '🐞 ' : ''}
                               {t.title}
                             </Typography>
                             <Chip size="small" label={dom.label} sx={{ height: 18, fontSize: 10, bgcolor: dom.bg, color: dom.fg }} />
@@ -162,7 +232,9 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
                                 borderRadius: 99,
                               }}
                             />
-                            <Box sx={{ position: 'absolute', left: `${todayPct}%`, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main' }} />
+                            {todayStr >= boundStart && todayStr <= boundEnd && (
+                              <Box sx={{ position: 'absolute', left: `${todayPct}%`, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main' }} />
+                            )}
                           </Box>
                         </Box>
                       );
@@ -176,8 +248,8 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
       ) : (
         /* Horizontal Compact Axis Mode */
         (() => {
-          const sD = parseD(project.startDate);
-          const eD = parseD(project.endDate);
+          const sD = parseD(boundStart);
+          const eD = parseD(boundEnd);
           const padS = new Date(sD.getFullYear(), sD.getMonth(), 1);
           const padE = new Date(eD.getFullYear(), eD.getMonth() + 1, 0);
           const origin = fmtD(padS);
@@ -230,6 +302,7 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
                     {scheduled.map((t) => (
                       <Box key={t.id} onClick={() => onSelectTask(t)} sx={{ height: 34, px: 0.8, display: 'flex', alignItems: 'center', fontSize: 11, borderBottom: '1px solid #f1f4f8' }}>
                         <Typography variant="caption" noWrap>
+                          {t.kind === 'BUG' ? '🐞 ' : ''}
                           {t.title}
                         </Typography>
                       </Box>
@@ -246,11 +319,14 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
                     ))}
                   </Box>
                   <Box sx={{ position: 'relative' }}>
-                    <Box sx={{ position: 'absolute', left: todayX, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main', zIndex: 2 }} />
+                    {todayX >= 0 && todayX <= totalW && (
+                      <Box sx={{ position: 'absolute', left: todayX, top: 0, bottom: 0, width: '2px', bgcolor: 'error.main', zIndex: 2, pointerEvents: 'none' }} />
+                    )}
                     {scheduled.map((t) => {
                       const lx = diffDays(origin, t.startDate!) * px;
                       const bw = Math.max(8, (diffDays(t.startDate!, t.endDate!) + 1) * px);
                       const short = bw < 68;
+                      const overdue = t.status !== 'DONE' && t.endDate! < todayStr;
                       return (
                         <Box key={t.id} sx={{ height: 34, borderBottom: '1px solid #f1f4f8', position: 'relative' }}>
                           <Box
@@ -262,7 +338,7 @@ export const MobileDualGantt: React.FC<Props> = ({ project, tasks, onSelectTask 
                               top: 6,
                               height: 22,
                               borderRadius: 1.2,
-                              bgcolor: t.status === 'DONE' ? 'success.main' : 'primary.main',
+                              bgcolor: t.status === 'DONE' ? 'success.main' : overdue ? 'error.main' : t.kind === 'BUG' ? '#e37400' : 'primary.main',
                               color: '#fff',
                               px: 0.6,
                               fontSize: 10,

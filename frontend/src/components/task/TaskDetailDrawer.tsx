@@ -27,6 +27,7 @@ import {
 } from '../../theme/m3Theme';
 import {
   AttachmentInfo,
+  BugSeverity,
   DependencyType,
   ProjectInfo,
   RequirementInfo,
@@ -34,9 +35,11 @@ import {
   TaskCommentInfo,
   TaskDomain,
   TaskInfo,
+  TaskPriority,
   TaskStatus,
   UserInfo,
 } from '../../types/models';
+import { fmtLocalDateTime } from '../../utils/date';
 
 interface Props {
   task: TaskInfo | null;
@@ -44,9 +47,12 @@ interface Props {
   allProjectTasks: TaskInfo[];
   requirements: RequirementInfo[];
   users: UserInfo[];
+  creatableDomains: TaskDomain[];
   canFullEdit: boolean;
+  canTriageBug: boolean;
   canExecEdit: boolean;
   canVerifyBug: boolean;
+  canDelete: boolean;
   onClose: () => void;
   onUpdated: () => void;
   onNotify: (msg: string) => void;
@@ -65,9 +71,12 @@ export const TaskDetailDrawer: React.FC<Props> = ({
   allProjectTasks,
   requirements,
   users,
+  creatableDomains,
   canFullEdit,
+  canTriageBug,
   canExecEdit,
   canVerifyBug,
+  canDelete,
   onClose,
   onUpdated,
   onNotify,
@@ -79,6 +88,10 @@ export const TaskDetailDrawer: React.FC<Props> = ({
   const [comments, setComments] = useState<TaskCommentInfo[]>([]);
   const [logs, setLogs] = useState<TaskAuditLogInfo[]>([]);
 
+  const [progressDraft, setProgressDraft] = useState<number>(0);
+  const [startDraft, setStartDraft] = useState<string>('');
+  const [endDraft, setEndDraft] = useState<string>('');
+
   const [newSubtask, setNewSubtask] = useState('');
   const [depPredId, setDepPredId] = useState('');
   const [depType, setDepType] = useState<DependencyType>('FS');
@@ -86,6 +99,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
   const [commentText, setCommentText] = useState('');
   const [pendingFiles, setPendingFiles] = useState<AttachmentInfo[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [sendingComment, setSendingComment] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   const loadExtras = async (taskId: string) => {
@@ -97,15 +111,44 @@ export const TaskDetailDrawer: React.FC<Props> = ({
     setLogs(l);
   };
 
+  // Reset unsent drafts ONLY when switching to a different task (never on field save / updatedAt change!)
   useEffect(() => {
-    if (task) {
-      loadExtras(task.id).catch(() => {});
-      setPendingFiles([]);
-      setCommentText('');
-    }
+    setPendingFiles([]);
+    setCommentText('');
+    setNewSubtask('');
+    setDepPredId('');
+  }, [task?.id]);
+
+  // Sync controlled drafts & reload comments/logs when task updates
+  useEffect(() => {
+    if (!task) return;
+    setProgressDraft(task.progress);
+    setStartDraft(task.startDate || '');
+    setEndDraft(task.endDate || '');
+    let cancelled = false;
+    Promise.all([
+      apiFetch<TaskCommentInfo[]>(`/tasks/${task.id}/comments`),
+      apiFetch<TaskAuditLogInfo[]>(`/tasks/${task.id}/audit-logs`),
+    ])
+      .then(([c, l]) => {
+        if (!cancelled) {
+          setComments(c);
+          setLogs(l);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [task?.id, task?.updatedAt]);
 
   if (!task) return null;
+
+  const canEditInfo = canFullEdit || canTriageBug;
+  const isClosedBugLockedForExec =
+    task.kind === 'BUG' && task.status === 'DONE' && !canVerifyBug;
+  const isPendingVerifyLockedForExec =
+    task.kind === 'BUG' && task.status === 'PENDING_VERIFY' && !canVerifyBug;
 
   const patchTask = async (patch: Record<string, unknown>) => {
     try {
@@ -115,6 +158,23 @@ export const TaskDetailDrawer: React.FC<Props> = ({
       });
       onUpdated();
       await loadExtras(task.id);
+    } catch (e: any) {
+      setProgressDraft(task.progress);
+      setStartDraft(task.startDate || '');
+      setEndDraft(task.endDate || '');
+      onNotify(e.message);
+    }
+  };
+
+  const handleDeleteTask = async () => {
+    if (!window.confirm(`确定将「${task.title}」移至软删除归档吗？（历史操作日志仍保留可追溯）`)) {
+      return;
+    }
+    try {
+      await apiFetch(`/tasks/${task.id}`, { method: 'DELETE' });
+      onNotify('记录已软删除归档');
+      onClose();
+      onUpdated();
     } catch (e: any) {
       onNotify(e.message);
     }
@@ -146,8 +206,21 @@ export const TaskDetailDrawer: React.FC<Props> = ({
     }
   };
 
+  const handleDeleteSubtask = async (subId: string) => {
+    try {
+      await apiFetch(`/subtasks/${subId}`, { method: 'DELETE' });
+      onUpdated();
+    } catch (e: any) {
+      onNotify(e.message);
+    }
+  };
+
   const handleAddDep = async () => {
     if (!depPredId) return;
+    if (task.predecessors.some((d) => d.predecessorId === depPredId)) {
+      onNotify('该前置任务依赖已存在');
+      return;
+    }
     const next = [
       ...task.predecessors.map((d) => ({ predecessorId: d.predecessorId, type: d.type, lagDays: d.lagDays })),
       { predecessorId: depPredId, type: depType, lagDays: 0 },
@@ -200,7 +273,9 @@ export const TaskDetailDrawer: React.FC<Props> = ({
   };
 
   const handleSendComment = async () => {
+    if (sendingComment) return;
     if (!commentText.trim() && pendingFiles.length === 0) return;
+    setSendingComment(true);
     try {
       await apiFetch(`/tasks/${task.id}/comments`, {
         method: 'POST',
@@ -214,19 +289,37 @@ export const TaskDetailDrawer: React.FC<Props> = ({
       await loadExtras(task.id);
     } catch (e: any) {
       onNotify(e.message);
+    } finally {
+      setSendingComment(false);
     }
   };
 
   const dom = DOMAIN_STYLE[task.domain] || DOMAIN_STYLE.GENERAL;
   const variance = +(task.actualHours - task.estimatedHours).toFixed(1);
   const statusMap = task.kind === 'BUG' ? BUG_STATUS_LABELS : STATUS_LABELS;
-  const availableStatusKeys =
+  const baseStatusKeys =
     task.kind === 'BUG' && !canVerifyBug
       ? ['TODO', 'IN_PROGRESS', 'PENDING_VERIFY', 'BLOCKED']
       : Object.keys(statusMap);
+  const availableStatusKeys = baseStatusKeys.includes(task.status)
+    ? baseStatusKeys
+    : [...baseStatusKeys, task.status];
+
+  const allowedDomainOptions: TaskDomain[] = Array.from(
+    new Set([task.domain, ...creatableDomains]),
+  );
+
+  const existingPredSet = new Set(task.predecessors.map((d) => d.predecessorId));
+  const sameProjectDepCandidates = allProjectTasks.filter(
+    (x) =>
+      x.id !== task.id &&
+      x.kind === 'TASK' &&
+      x.projectId === task.projectId &&
+      !existingPredSet.has(x.id),
+  );
 
   const content = (
-    <Box sx={{ width: isMobile ? '100%' : 400, display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <Box sx={{ width: isMobile ? '100%' : 420, display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* Header */}
       <Box
         sx={{
@@ -239,7 +332,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
           justifyContent: 'space-between',
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
           {task.kind === 'BUG' && (
             <Chip
               size="small"
@@ -255,29 +348,86 @@ export const TaskDetailDrawer: React.FC<Props> = ({
             <Chip size="small" color="error" variant="outlined" label={`重开 ${task.reopenCount} 次`} />
           )}
         </Box>
-        <IconButton size="small" onClick={onClose}>
-          ✕
-        </IconButton>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          {canDelete && (
+            <Button size="small" color="error" sx={{ fontSize: 11.5, minWidth: 0 }} onClick={handleDeleteTask}>
+              删除
+            </Button>
+          )}
+          <IconButton size="small" onClick={onClose}>
+            ✕
+          </IconButton>
+        </Box>
       </Box>
 
       {/* Body */}
       <Box sx={{ p: 2, overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 1.8 }}>
         <Alert
-          severity={canFullEdit ? 'success' : canExecEdit ? 'warning' : 'info'}
+          severity={canFullEdit ? 'success' : canTriageBug || canExecEdit ? 'warning' : 'info'}
           sx={{ py: 0.2, fontSize: 12 }}
         >
-          {canFullEdit
-            ? '完整编辑权限（可调整排期、估时、指派、依赖与进度）'
-            : canExecEdit
-              ? '执行人权限（可更新状态、进度、实际耗时与子任务）'
-              : `只读查看模式（需项目经理或${dom.label}负责人权限）`}
+          {project?.status === 'ARCHIVED'
+            ? '历史归档只读保护中（项目经理可解封后编辑）'
+            : canFullEdit
+              ? '完整编辑权限（可调整排期、估时、指派、依赖与进度）'
+              : canTriageBug
+                ? 'Bug 提报/回归验证权限（可编辑缺陷描述、指派、严重级别及验证关闭/打回）'
+                : canExecEdit
+                  ? '执行人权限（可更新状态、进度、实际耗时与子任务勾选）'
+                  : `只读查看模式（需项目经理或${dom.label}负责人权限）`}
         </Alert>
+
+        {/* Quick Bug Verification / Reopen Action Strip */}
+        {task.kind === 'BUG' && project?.status !== 'ARCHIVED' && (
+          <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap' }}>
+            {(task.status === 'TODO' || task.status === 'IN_PROGRESS') && canExecEdit && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="warning"
+                onClick={() => patchTask({ status: 'PENDING_VERIFY' })}
+              >
+                已修好 · 提请回归验证
+              </Button>
+            )}
+            {task.status === 'PENDING_VERIFY' && canVerifyBug && (
+              <>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="success"
+                  onClick={() => patchTask({ status: 'DONE' })}
+                >
+                  ✓ 验证通过关闭
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  onClick={() => patchTask({ status: 'IN_PROGRESS' })}
+                >
+                  ↺ 打回重开
+                </Button>
+              </>
+            )}
+            {task.status === 'DONE' && canVerifyBug && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="error"
+                onClick={() => patchTask({ status: 'IN_PROGRESS' })}
+              >
+                ↺ 重新打开该 Bug
+              </Button>
+            )}
+          </Box>
+        )}
 
         <TextField
           label="标题"
           size="small"
           fullWidth
-          disabled={!canFullEdit}
+          disabled={!canEditInfo}
           defaultValue={task.title}
           key={`title-${task.id}-${task.title}`}
           onBlur={(e) => {
@@ -293,7 +443,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               select
               label="所属迭代"
               size="small"
-              disabled={!canFullEdit}
+              disabled={!canEditInfo}
               value={task.iterationId || ''}
               onChange={(e) => patchTask({ iterationId: e.target.value || null })}
             >
@@ -309,7 +459,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               select
               label="关联业务需求"
               size="small"
-              disabled={!canFullEdit}
+              disabled={!canEditInfo}
               value={task.requirementId || ''}
               onChange={(e) => patchTask({ requirementId: e.target.value || null })}
             >
@@ -328,7 +478,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
             select
             label="当前状态"
             size="small"
-            disabled={!canExecEdit}
+            disabled={!canExecEdit || isClosedBugLockedForExec || isPendingVerifyLockedForExec}
             value={task.status}
             onChange={(e) => patchTask({ status: e.target.value as TaskStatus })}
           >
@@ -343,7 +493,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
             select
             label="执行人"
             size="small"
-            disabled={!canFullEdit}
+            disabled={!canEditInfo}
             value={task.assigneeId || ''}
             onChange={(e) => patchTask({ assigneeId: e.target.value || null })}
           >
@@ -356,13 +506,50 @@ export const TaskDetailDrawer: React.FC<Props> = ({
           </TextField>
 
           <TextField
+            select
+            label="优先级"
+            size="small"
+            disabled={!canEditInfo}
+            value={task.priority}
+            onChange={(e) => patchTask({ priority: e.target.value as TaskPriority })}
+          >
+            <MenuItem value="HIGH">高优先级</MenuItem>
+            <MenuItem value="MEDIUM">中优先级</MenuItem>
+            <MenuItem value="LOW">低优先级</MenuItem>
+            <MenuItem value="NONE">无</MenuItem>
+          </TextField>
+
+          {task.kind === 'BUG' ? (
+            <TextField
+              select
+              label="严重级别"
+              size="small"
+              disabled={!canEditInfo}
+              value={task.severity || 'P2'}
+              onChange={(e) => patchTask({ severity: e.target.value as BugSeverity })}
+            >
+              <MenuItem value="P0">P0 致命</MenuItem>
+              <MenuItem value="P1">P1 严重</MenuItem>
+              <MenuItem value="P2">P2 一般</MenuItem>
+              <MenuItem value="P3">P3 建议</MenuItem>
+            </TextField>
+          ) : (
+            <Box />
+          )}
+
+          <TextField
             label="计划开始"
             type="date"
             size="small"
             InputLabelProps={{ shrink: true }}
             disabled={!canFullEdit}
-            value={task.startDate || ''}
-            onChange={(e) => patchTask({ startDate: e.target.value || null })}
+            value={startDraft}
+            onChange={(e) => setStartDraft(e.target.value)}
+            onBlur={() => {
+              if (startDraft !== (task.startDate || '')) {
+                patchTask({ startDate: startDraft || null });
+              }
+            }}
           />
           <TextField
             label="计划截止"
@@ -370,8 +557,13 @@ export const TaskDetailDrawer: React.FC<Props> = ({
             size="small"
             InputLabelProps={{ shrink: true }}
             disabled={!canFullEdit}
-            value={task.endDate || ''}
-            onChange={(e) => patchTask({ endDate: e.target.value || null })}
+            value={endDraft}
+            onChange={(e) => setEndDraft(e.target.value)}
+            onBlur={() => {
+              if (endDraft !== (task.endDate || '')) {
+                patchTask({ endDate: endDraft || null });
+              }
+            }}
           />
         </Box>
 
@@ -385,9 +577,9 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               value={task.domain}
               onChange={(e) => patchTask({ domain: e.target.value as TaskDomain })}
             >
-              {Object.entries(DOMAIN_STYLE).map(([k, v]) => (
+              {allowedDomainOptions.map((k) => (
                 <MenuItem key={k} value={k}>
-                  {v.label}
+                  {DOMAIN_STYLE[k]?.label || k}
                 </MenuItem>
               ))}
             </TextField>
@@ -461,7 +653,12 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               defaultValue={task.estimatedHours}
               key={`est-${task.id}-${task.estimatedHours}`}
               sx={{ bgcolor: '#fff' }}
-              onBlur={(e) => patchTask({ estimatedHours: Number(e.target.value) || 0 })}
+              onBlur={(e) => {
+                const nextVal = Math.max(0, Number(e.target.value) || 0);
+                if (nextVal !== task.estimatedHours) {
+                  patchTask({ estimatedHours: nextVal });
+                }
+              }}
             />
             <TextField
               label="实际耗时 (h)"
@@ -471,7 +668,12 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               defaultValue={task.actualHours}
               key={`act-${task.id}-${task.actualHours}`}
               sx={{ bgcolor: '#fff' }}
-              onBlur={(e) => patchTask({ actualHours: Number(e.target.value) || 0 })}
+              onBlur={(e) => {
+                const nextVal = Math.max(0, Number(e.target.value) || 0);
+                if (nextVal !== task.actualHours) {
+                  patchTask({ actualHours: nextVal });
+                }
+              }}
             />
           </Box>
           <Box sx={{ px: 0.5 }}>
@@ -480,7 +682,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
                 完成进度
               </Typography>
               <Typography variant="caption" fontWeight={700}>
-                {task.progress}%
+                {progressDraft}%
               </Typography>
             </Box>
             <Slider
@@ -489,8 +691,13 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               min={0}
               max={100}
               disabled={!canExecEdit}
-              value={task.progress}
-              onChangeCommitted={(_, v) => patchTask({ progress: v as number })}
+              value={progressDraft}
+              onChange={(_, v) => setProgressDraft(v as number)}
+              onChangeCommitted={(_, v) => {
+                if ((v as number) !== task.progress) {
+                  patchTask({ progress: v as number });
+                }
+              }}
             />
           </Box>
         </Box>
@@ -501,9 +708,9 @@ export const TaskDetailDrawer: React.FC<Props> = ({
           size="small"
           multiline
           minRows={2}
-          disabled={!canExecEdit}
+          disabled={!canEditInfo}
           defaultValue={task.description || ''}
-          key={`desc-${task.id}`}
+          key={`desc-${task.id}-${task.description || ''}`}
           onBlur={(e) => {
             if (e.target.value !== (task.description || '')) {
               patchTask({ description: e.target.value });
@@ -547,6 +754,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               <Typography
                 variant="body2"
                 sx={{
+                  flex: 1,
                   fontSize: 13,
                   textDecoration: st.isDone ? 'line-through' : 'none',
                   color: st.isDone ? 'text.secondary' : 'text.primary',
@@ -554,9 +762,14 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               >
                 {st.title}
               </Typography>
+              {canFullEdit && (
+                <IconButton size="small" sx={{ fontSize: 11 }} onClick={() => handleDeleteSubtask(st.id)}>
+                  ✕
+                </IconButton>
+              )}
             </Box>
           ))}
-          {canExecEdit && (
+          {canEditInfo && (
             <Box sx={{ display: 'flex', gap: 0.8, mt: 0.5 }}>
               <TextField
                 size="small"
@@ -606,13 +819,11 @@ export const TaskDetailDrawer: React.FC<Props> = ({
                   value={depPredId}
                   onChange={(e) => setDepPredId(e.target.value)}
                 >
-                  {allProjectTasks
-                    .filter((x) => x.id !== task.id && x.kind === 'TASK')
-                    .map((x) => (
-                      <MenuItem key={x.id} value={x.id}>
-                        {x.title}
-                      </MenuItem>
-                    ))}
+                  {sameProjectDepCandidates.map((x) => (
+                    <MenuItem key={x.id} value={x.id}>
+                      {x.title}
+                    </MenuItem>
+                  ))}
                 </TextField>
                 <TextField
                   select
@@ -652,7 +863,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
                       {c.author.displayName}
                     </Typography>
                     <Typography variant="caption" color="text.secondary" className="tnum">
-                      {c.createdAt.slice(0, 16).replace('T', ' ')}
+                      {fmtLocalDateTime(c.createdAt)}
                     </Typography>
                   </Box>
                   {c.content && (
@@ -766,11 +977,14 @@ export const TaskDetailDrawer: React.FC<Props> = ({
                         type="file"
                         hidden
                         multiple
-                        onChange={(e) => e.target.files && handleUploadFiles(Array.from(e.target.files))}
+                        onChange={(e) => {
+                          if (e.target.files) handleUploadFiles(Array.from(e.target.files));
+                          e.target.value = '';
+                        }}
                       />
                     </Button>
-                    <Button size="small" variant="contained" onClick={handleSendComment}>
-                      发送
+                    <Button size="small" variant="contained" disabled={sendingComment || uploading} onClick={handleSendComment}>
+                      {sendingComment ? '发送中...' : '发送'}
                     </Button>
                   </Box>
                 </Box>
@@ -782,7 +996,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
                 <Box key={l.id} sx={{ p: 1, borderRadius: 1.5, bgcolor: '#f0f4f9', fontSize: 12 }}>
                   <div>{l.summary}</div>
                   <Typography variant="caption" color="text.secondary" className="tnum">
-                    {l.createdAt.slice(0, 19).replace('T', ' ')}
+                    {fmtLocalDateTime(l.createdAt, true)}
                   </Typography>
                 </Box>
               ))}
@@ -798,7 +1012,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
             component="img"
             src={lightboxUrl}
             onClick={() => setLightboxUrl(null)}
-            sx={{ maxWidth: '90vw', maxHeight: '86vh', display: 'block', cursor: 'zoom-out' }}
+            sx={{ maxWidth: '90vw', maxHeight: '85vh', objectFit: 'contain', cursor: 'zoom-out' }}
           />
         )}
       </Dialog>
@@ -812,8 +1026,8 @@ export const TaskDetailDrawer: React.FC<Props> = ({
       onClose={onClose}
       PaperProps={{
         sx: isMobile
-          ? { borderRadius: '20px 20px 0 0', maxHeight: '86vh' }
-          : { width: 400 },
+          ? { height: '86vh', borderTopLeftRadius: 20, borderTopRightRadius: 20 }
+          : { width: 420 },
       }}
     >
       {content}

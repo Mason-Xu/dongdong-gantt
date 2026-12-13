@@ -1,7 +1,24 @@
-import { Controller, Get, Injectable, Module, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Injectable,
+  Module,
+  NotFoundException,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { User } from '@prisma/client';
 import { CurrentUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { fmtDateOnly, toDateOnly, toNum } from '../common/utils/date.util';
+import {
+  endOfDayCN,
+  fmtDateOnly,
+  fmtTimestampDateCN,
+  startOfDayCN,
+  todayDateStrCN,
+  toDateOnly,
+  toNum,
+} from '../common/utils/date.util';
 import { PrismaService } from '../prisma/prisma.module';
 
 const DOMAIN_ZH: Record<string, string> = {
@@ -50,48 +67,56 @@ export class ReportsService {
     opts: { startDate?: string; endDate?: string; scope?: string; projectId?: string },
   ) {
     const def = getDefaultWeekRange();
-    const startStr = opts.startDate?.slice(0, 10) || def.startDate;
-    const endStr = opts.endDate?.slice(0, 10) || def.endDate;
+    const startDateObj = toDateOnly(opts.startDate || def.startDate)!;
+    const endDateObj = toDateOnly(opts.endDate || def.endDate)!;
+    if (endDateObj < startDateObj) {
+      throw new BadRequestException('周报结束日期不能早于开始日期');
+    }
+
+    const startStr = fmtDateOnly(startDateObj)!;
+    const endStr = fmtDateOnly(endDateObj)!;
     const scope = opts.scope === 'project' && opts.projectId ? 'project' : 'me';
 
-    const startTs = new Date(`${startStr}T00:00:00.000Z`);
-    const endTs = new Date(`${endStr}T23:59:59.999Z`);
-    const startDateObj = toDateOnly(startStr)!;
-    const endDateObj = toDateOnly(endStr)!;
+    // Exact Asia/Shanghai (+08:00) window boundaries
+    const startTs = startOfDayCN(startStr);
+    const endTs = endOfDayCN(endStr);
+
+    const todayObj = toDateOnly(todayDateStrCN())!;
+    // Compare overdue against the earlier of today or endDate (prevents false overdue mid-week)
+    const overdueRefObj = todayObj < endDateObj ? todayObj : endDateObj;
 
     const nextWeekStart = addDaysStr(endStr, 1);
     const nextWeekEnd = addDaysStr(endStr, 7);
     const nextStartObj = toDateOnly(nextWeekStart)!;
     const nextEndObj = toDateOnly(nextWeekEnd)!;
 
-    // Fetch tasks relevant to scope
-    const baseWhere: any = { deletedAt: null };
-    if (scope === 'project' && opts.projectId) {
-      baseWhere.projectId = opts.projectId;
-    } else {
-      // Personal weekly report: tasks assigned to me, created by me in inbox, or where I logged actions this week
-      const myLogTaskIds = (
-        await this.prisma.taskAuditLog.findMany({
-          where: {
-            actorId: user.id,
-            createdAt: { gte: startTs, lte: endTs },
-          },
-          select: { taskId: true },
-          distinct: ['taskId'],
-        })
-      ).map((x) => x.taskId);
+    const projectFilter =
+      opts.projectId && opts.projectId !== 'ALL' ? opts.projectId : undefined;
 
+    if (scope === 'project' && projectFilter) {
+      const exists = await this.prisma.project.findUnique({
+        where: { id: projectFilter },
+        select: { id: true },
+      });
+      if (!exists) throw new NotFoundException('项目不存在');
+    }
+
+    // In personal scope, count ONLY tasks owned by me (assigned to me or personal inbox)
+    // so teammates' tasks where I merely adjusted schedules do not inflate my personal stats/hours
+    const baseWhere: any = { deletedAt: null };
+    if (scope === 'project' && projectFilter) {
+      baseWhere.projectId = projectFilter;
+    } else {
       baseWhere.OR = [
-        { assigneeId: user.id },
+        { assigneeId: user.id, projectId: { not: null } },
         { projectId: null, creatorId: user.id },
-        ...(myLogTaskIds.length ? [{ id: { in: myLogTaskIds } }] : []),
       ];
-      if (opts.projectId && opts.projectId !== 'ALL') {
-        baseWhere.projectId = opts.projectId;
+      if (projectFilter) {
+        baseWhere.projectId = projectFilter;
       }
     }
 
-    const [tasks, commentsCount, projectInfo] = await Promise.all([
+    const [tasks, commentsCount, bugsReportedCount, projectInfo] = await Promise.all([
       this.prisma.task.findMany({
         where: baseWhere,
         include: {
@@ -113,15 +138,27 @@ export class ReportsService {
       this.prisma.taskComment.count({
         where: {
           createdAt: { gte: startTs, lte: endTs },
-          ...(scope === 'me'
-            ? { authorId: user.id }
-            : opts.projectId
-              ? { task: { projectId: opts.projectId } }
-              : {}),
+          ...(scope === 'me' ? { authorId: user.id } : {}),
+          task: {
+            deletedAt: null,
+            ...(projectFilter ? { projectId: projectFilter } : {}),
+          },
         },
       }),
-      scope === 'project' && opts.projectId
-        ? this.prisma.project.findUnique({ where: { id: opts.projectId }, select: { id: true, name: true } })
+      this.prisma.task.count({
+        where: {
+          deletedAt: null,
+          kind: 'BUG',
+          createdAt: { gte: startTs, lte: endTs },
+          ...(scope === 'me' ? { creatorId: user.id } : {}),
+          ...(projectFilter ? { projectId: projectFilter } : {}),
+        },
+      }),
+      scope === 'project' && projectFilter
+        ? this.prisma.project.findUnique({
+            where: { id: projectFilter },
+            select: { id: true, name: true },
+          })
         : Promise.resolve(null),
     ]);
 
@@ -143,7 +180,7 @@ export class ReportsService {
       assigneeName: t.assignee?.displayName || '未指派',
       startDate: fmtDateOnly(t.startDate),
       endDate: fmtDateOnly(t.endDate),
-      completedAt: t.completedAt ? t.completedAt.toISOString().slice(0, 10) : null,
+      completedAt: fmtTimestampDateCN(t.completedAt),
       estimatedHours: toNum(t.estimatedHours),
       actualHours: toNum(t.actualHours),
       weekLogs: (t.auditLogs ?? []).map((l: any) => l.summary),
@@ -156,7 +193,6 @@ export class ReportsService {
 
     const projectSet = new Set<string>();
     let bugsFixedCount = 0;
-    let bugsReportedCount = 0;
 
     for (const t of tasks) {
       const item = formatItem(t);
@@ -166,10 +202,6 @@ export class ReportsService {
         (t.auditLogs && t.auditLogs.length > 0) ||
         (t.updatedAt >= startTs && t.updatedAt <= endTs) ||
         (t.startDate && t.endDate && t.startDate <= endDateObj && t.endDate >= startDateObj);
-
-      if (t.kind === 'BUG' && t.creatorId === user.id && t.createdAt >= startTs && t.createdAt <= endTs) {
-        bugsReportedCount++;
-      }
 
       if (isCompletedInRange) {
         completed.push(item);
@@ -185,7 +217,7 @@ export class ReportsService {
           if (t.project?.name) projectSet.add(t.project.name);
         }
 
-        const isOverdue = Boolean(t.endDate && t.endDate < endDateObj);
+        const isOverdue = Boolean(t.endDate && t.endDate < overdueRefObj);
         if (t.status === 'BLOCKED' || isOverdue) {
           blockedOrOverdue.push(item);
         }

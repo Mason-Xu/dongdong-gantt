@@ -24,11 +24,13 @@ import {
   ProjectPhaseInfo,
   TaskInfo,
 } from '../../types/models';
+import { localTodayStr } from '../../utils/date';
 
 interface Props {
   project: ProjectInfo | null; // null when viewing cross-project smart views
   tasks: TaskInfo[];
   selectedTaskId?: string | null;
+  isHistoryView?: boolean;
   canEditPhases: boolean;
   canCheckTask: (t: TaskInfo) => boolean;
   canDirectCloseBug: (t: TaskInfo) => boolean;
@@ -48,6 +50,7 @@ export const TaskListBoard: React.FC<Props> = ({
   project,
   tasks,
   selectedTaskId,
+  isHistoryView = false,
   canEditPhases,
   canCheckTask,
   canDirectCloseBug,
@@ -71,7 +74,7 @@ export const TaskListBoard: React.FC<Props> = ({
   const [msDate, setMsDate] = useState('');
   const [msStatus, setMsStatus] = useState<PhaseStatus>('NOT_STARTED');
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localTodayStr();
 
   const handleQuickCheck = async (t: TaskInfo, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -79,16 +82,28 @@ export const TaskListBoard: React.FC<Props> = ({
       onNotify('权限不足：仅对应领域负责人、项目经理或该任务执行人可勾选');
       return;
     }
+
+    if (t.kind === 'BUG' && t.status === 'PENDING_VERIFY' && !canDirectCloseBug(t)) {
+      onNotify('该 Bug 已处于「待回归验证」，请等待提报人、产品/项目经理或领域负责人验证后关闭');
+      return;
+    }
+    if (t.kind === 'BUG' && t.status === 'DONE' && !canDirectCloseBug(t)) {
+      onNotify('该 Bug 已验证关闭，仅提报人、产品/项目经理或领域负责人可打回重开');
+      return;
+    }
+
     let nextStatus = t.status === 'DONE' ? 'IN_PROGRESS' : 'DONE';
+    let successMsg: string | null = null;
     if (t.kind === 'BUG' && nextStatus === 'DONE' && !canDirectCloseBug(t)) {
       nextStatus = 'PENDING_VERIFY';
-      onNotify('已提交至「待回归验证」，待提报人或负责人验证通过后关闭');
+      successMsg = '已提交至「待回归验证」，待提报人或负责人验证通过后关闭';
     }
     try {
       await apiFetch(`/tasks/${t.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ status: nextStatus }),
       });
+      if (successMsg) onNotify(successMsg);
       onChanged();
     } catch (err: any) {
       onNotify(err.message);
@@ -308,12 +323,12 @@ export const TaskListBoard: React.FC<Props> = ({
       if (editingMs) {
         await apiFetch(`/projects/${project.id}/milestones/${editingMs.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ name: msName, targetDate: msDate, status: msStatus }),
+          body: JSON.stringify({ name: msName.trim(), targetDate: msDate, status: msStatus }),
         });
       } else {
         await apiFetch(`/projects/${project.id}/milestones`, {
           method: 'POST',
-          body: JSON.stringify({ name: msName, targetDate: msDate, status: msStatus }),
+          body: JSON.stringify({ name: msName.trim(), targetDate: msDate, status: msStatus }),
         });
       }
       setMsDialogOpen(false);
@@ -324,10 +339,23 @@ export const TaskListBoard: React.FC<Props> = ({
     }
   };
 
+  const deleteMilestone = async () => {
+    if (!project || !editingMs) return;
+    if (!window.confirm(`确定删除里程碑节点「${editingMs.name}」吗？`)) return;
+    try {
+      await apiFetch(`/projects/${project.id}/milestones/${editingMs.id}`, { method: 'DELETE' });
+      setMsDialogOpen(false);
+      onChanged();
+      onNotify('里程碑节点已删除');
+    } catch (e: any) {
+      onNotify(e.message);
+    }
+  };
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       {/* Smart View (no single project) */}
-      {!project && (
+      {!project && !isHistoryView && (
         <Paper sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
           <Box sx={{ px: 2, py: 1.2, bgcolor: '#f0f4f9', borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography variant="subtitle2" fontWeight={700}>
@@ -341,6 +369,15 @@ export const TaskListBoard: React.FC<Props> = ({
               当前没有待处理的任务
             </Typography>
           )}
+        </Paper>
+      )}
+
+      {/* History Smart View empty state */}
+      {!project && isHistoryView && completedTasks.length === 0 && (
+        <Paper sx={{ p: 4, textAlign: 'center', border: '1px solid', borderColor: 'divider' }}>
+          <Typography variant="body2" color="text.secondary">
+            当前筛选条件下暂无已完成的历史任务记录
+          </Typography>
         </Paper>
       )}
 
@@ -609,11 +646,20 @@ export const TaskListBoard: React.FC<Props> = ({
             <MenuItem value="COMPLETED">已完成</MenuItem>
           </TextField>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setMsDialogOpen(false)}>取消</Button>
-          <Button variant="contained" onClick={saveMilestone}>
-            保存
-          </Button>
+        <DialogActions sx={{ justifyContent: 'space-between', px: 3 }}>
+          {editingMs ? (
+            <Button color="error" onClick={deleteMilestone}>
+              删除节点
+            </Button>
+          ) : (
+            <Box />
+          )}
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button onClick={() => setMsDialogOpen(false)}>取消</Button>
+            <Button variant="contained" onClick={saveMilestone}>
+              保存
+            </Button>
+          </Box>
         </DialogActions>
       </Dialog>
     </Box>

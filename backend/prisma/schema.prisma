@@ -109,6 +109,7 @@ model User {
   status           UserStatus      @default(PENDING)
   isSystemAdmin    Boolean         @default(false) @map("is_system_admin")
   canCreateProject Boolean         @default(false) @map("can_create_project")
+  tokenVersion     Int             @default(0) @map("token_version")
   createdAt        DateTime        @default(now()) @map("created_at")
   updatedAt        DateTime        @updatedAt @map("updated_at")
 
@@ -330,6 +331,7 @@ model Subtask {
 
   task      Task    @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
+  @@index([taskId])
   @@map("subtasks")
 }
 
@@ -358,6 +360,7 @@ model TaskComment {
   author      User         @relation(fields: [authorId], references: [id])
   attachments Attachment[]
 
+  @@index([taskId])
   @@map("task_comments")
 }
 
@@ -370,7 +373,7 @@ model Attachment {
   originalName  String       @map("original_name")
   storedPath    String       @map("stored_path")
   mimeType      String       @map("mime_type")
-  sizeBytes     Int          @map("size_bytes")
+  sizeBytes     Int          @default(0) @map("size_bytes")
   isImage       Boolean      @default(false) @map("is_image")
   createdAt     DateTime     @default(now()) @map("created_at")
 
@@ -379,6 +382,10 @@ model Attachment {
   task          Task?        @relation(fields: [taskId], references: [id], onDelete: Cascade)
   uploader      User         @relation(fields: [uploaderId], references: [id])
 
+  @@index([storedPath])
+  @@index([taskId])
+  @@index([commentId])
+  @@index([requirementId])
   @@map("attachments")
 }
 
@@ -395,5 +402,6 @@ model TaskAuditLog {
   actor     User     @relation(fields: [actorId], references: [id])
 
   @@index([taskId, createdAt])
+  @@index([actorId, createdAt])
   @@map("task_audit_logs")
 }

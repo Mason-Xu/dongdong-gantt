@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Module,
   NotFoundException,
@@ -10,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { User } from '@prisma/client';
-import { IsArray, IsOptional, IsString } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CurrentUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionService } from '../common/permissions/permission.service';
 import { serializeAttachment } from '../common/utils/date.util';
@@ -20,10 +21,12 @@ import { ProjectsModule, ProjectsService } from '../projects/projects.module';
 export class CreateCommentDto {
   @IsOptional()
   @IsString()
+  @MaxLength(5000)
   content?: string;
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(20)
   @IsString({ each: true })
   attachmentIds?: string[];
 }
@@ -38,7 +41,16 @@ export class CommentsController {
   ) {}
 
   @Get()
-  async list(@Param('taskId') taskId: string) {
+  async list(@Param('taskId') taskId: string, @CurrentUser() user: User) {
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, deletedAt: null },
+      select: { id: true, projectId: true, creatorId: true },
+    });
+    if (!task) throw new NotFoundException('任务不存在');
+    if (!task.projectId && task.creatorId !== user.id) {
+      throw new ForbiddenException('个人收集箱任务评论仅创建者本人可见');
+    }
+
     const list = await this.prisma.taskComment.findMany({
       where: { taskId },
       include: {
@@ -75,6 +87,8 @@ export class CommentsController {
     if (task.projectId) {
       const ctx = await this.projects.getPermContext(task.projectId, user);
       this.perms.assertNotArchived(ctx);
+    } else if (task.creatorId !== user.id) {
+      throw new ForbiddenException('无权向他人的个人收集箱任务发表评论');
     }
 
     const created = await this.prisma.$transaction(async (tx) => {
@@ -85,12 +99,10 @@ export class CommentsController {
           content: text,
         },
       });
-      if (attIds.length > 0) {
-        await tx.attachment.updateMany({
-          where: { id: { in: attIds } },
-          data: { commentId: comment.id, taskId },
-        });
-      }
+      await this.projects.bindUnattachedFiles(tx, attIds, user.id, {
+        commentId: comment.id,
+        taskId,
+      });
       return tx.taskComment.findUnique({
         where: { id: comment.id },
         include: {

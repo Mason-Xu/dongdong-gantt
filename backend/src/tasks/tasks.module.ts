@@ -26,6 +26,7 @@ import {
 } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEnum,
@@ -34,6 +35,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   MinLength,
   ValidateNested,
@@ -41,7 +43,15 @@ import {
 import { CurrentUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { hasDependencyCycle } from '../common/dag/dag.util';
 import { PermissionService } from '../common/permissions/permission.service';
-import { fmtDateOnly, serializeAttachment, toDateOnly, toNum } from '../common/utils/date.util';
+import {
+  endOfDayCN,
+  fmtDateOnly,
+  serializeAttachment,
+  startOfDayCN,
+  todayDateStrCN,
+  toDateOnly,
+  toNum,
+} from '../common/utils/date.util';
 import { PrismaService } from '../prisma/prisma.module';
 import { ProjectsModule, ProjectsService } from '../projects/projects.module';
 
@@ -80,10 +90,12 @@ export class CreateTaskDto {
 
   @IsString()
   @MinLength(1)
+  @MaxLength(200)
   title: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(10000)
   description?: string;
 
   @IsOptional()
@@ -107,13 +119,17 @@ export class CreateTaskDto {
   endDate?: string | null;
 
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @Min(0)
+  @Max(100000)
   estimatedHours?: number;
 
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @Min(0)
+  @Max(100000)
   actualHours?: number;
 
   @IsOptional()
@@ -122,6 +138,7 @@ export class CreateTaskDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(30)
   @IsString({ each: true })
   attachmentIds?: string[];
 }
@@ -157,10 +174,13 @@ export class UpdateTaskDto {
 
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(200)
   title?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(10000)
   description?: string;
 
   @IsOptional()
@@ -176,6 +196,7 @@ export class UpdateTaskDto {
   status?: TaskStatus;
 
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(0)
   @Max(100)
@@ -190,13 +211,17 @@ export class UpdateTaskDto {
   endDate?: string | null;
 
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @Min(0)
+  @Max(100000)
   estimatedHours?: number;
 
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   @Min(0)
+  @Max(100000)
   actualHours?: number;
 
   @IsOptional()
@@ -207,12 +232,15 @@ export class UpdateTaskDto {
 export class CreateSubtaskDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(200)
   title: string;
 }
 
 export class UpdateSubtaskDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(200)
   title?: string;
 
   @IsOptional()
@@ -229,12 +257,16 @@ export class DepInputItemDto {
   type?: DependencyType;
 
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
+  @Min(-365)
+  @Max(365)
   lagDays?: number;
 }
 
 export class SetDependenciesDto {
   @IsArray()
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => DepInputItemDto)
   predecessors: DepInputItemDto[];
@@ -336,7 +368,7 @@ export class TasksService {
   ) {
     const scope = query.scope || 'project';
     const where: any = { deletedAt: null };
-    const today = toDateOnly(new Date().toISOString().slice(0, 10))!;
+    const today = toDateOnly(todayDateStrCN())!;
     const next7 = new Date(today.getTime() + 7 * 86400000);
 
     if (scope === 'inbox') {
@@ -344,7 +376,11 @@ export class TasksService {
       where.creatorId = user.id;
     } else if (scope === 'today') {
       where.OR = [
-        { projectId: null, creatorId: user.id },
+        {
+          projectId: null,
+          creatorId: user.id,
+          status: { not: 'DONE' },
+        },
         {
           projectId: { not: null },
           OR: [
@@ -386,7 +422,8 @@ export class TasksService {
     if (query.assigneeId && query.assigneeId !== 'ALL') {
       where.assigneeId = query.assigneeId;
     }
-    if (query.status && query.status !== 'ALL') {
+    // Preserve history scope's immutable status='DONE' constraint
+    if (scope !== 'history' && query.status && query.status !== 'ALL') {
       if (query.status === 'ACTIVE_ONLY') {
         where.status = { not: 'DONE' };
       } else {
@@ -395,10 +432,8 @@ export class TasksService {
     }
     if (query.completedFrom || query.completedTo) {
       where.completedAt = {
-        ...(query.completedFrom ? { gte: toDateOnly(query.completedFrom)! } : {}),
-        ...(query.completedTo
-          ? { lte: new Date(toDateOnly(query.completedTo)!.getTime() + 86399999) }
-          : {}),
+        ...(query.completedFrom ? { gte: startOfDayCN(query.completedFrom) } : {}),
+        ...(query.completedTo ? { lte: endOfDayCN(query.completedTo) } : {}),
       };
     }
     if (query.q?.trim()) {
@@ -435,7 +470,16 @@ export class TasksService {
     return this.serializeTask(t);
   }
 
-  async listAuditLogs(taskId: string) {
+  async listAuditLogs(taskId: string, user: User) {
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, deletedAt: null },
+      select: { id: true, projectId: true, creatorId: true },
+    });
+    if (!task) throw new NotFoundException('任务不存在');
+    if (!task.projectId && task.creatorId !== user.id) {
+      throw new ForbiddenException('个人收集箱任务的变更记录仅创建者本人可见');
+    }
+
     const logs = await this.prisma.taskAuditLog.findMany({
       where: { taskId },
       include: { actor: { select: { id: true, displayName: true, username: true } } },
@@ -454,10 +498,19 @@ export class TasksService {
   }
 
   async createTask(user: User, dto: CreateTaskDto) {
+    const title = dto.title.trim();
+    if (!title) throw new BadRequestException('任务标题不能为空');
+
     const kind: TaskKind = dto.kind ?? 'TASK';
     const domain: TaskDomain = dto.domain ?? 'GENERAL';
     const projectId = dto.projectId || null;
-    let iterationId = dto.iterationId || null;
+    let iterationId = projectId ? dto.iterationId || null : null;
+
+    const startDate = toDateOnly(dto.startDate);
+    const endDate = toDateOnly(dto.endDate);
+    if (startDate && endDate && endDate < startDate) {
+      throw new BadRequestException('任务截止日期不能早于开始日期');
+    }
 
     if (projectId) {
       const ctx = await this.projects.getPermContext(projectId, user);
@@ -471,14 +524,15 @@ export class TasksService {
         }
       }
 
-      if (dto.requirementId) {
-        const req = await this.prisma.requirement.findFirst({
-          where: { id: dto.requirementId, projectId, deletedAt: null },
-        });
-        if (!req) throw new BadRequestException('关联的需求不存在或不属于当前项目');
-        if (!iterationId && req.iterationId) {
-          iterationId = req.iterationId;
-        }
+      const { requirementIterationId } = await this.projects.assertProjectRefsBelong(projectId, {
+        iterationId,
+        phaseId: dto.phaseId || null,
+        milestoneId: dto.milestoneId || null,
+        requirementId: dto.requirementId || null,
+        relatedTaskId: dto.relatedTaskId || null,
+      });
+      if (!iterationId && requirementIterationId) {
+        iterationId = requirementIterationId;
       }
     }
 
@@ -496,14 +550,14 @@ export class TasksService {
           relatedTaskId: projectId ? dto.relatedTaskId || null : null,
           phaseId: projectId ? dto.phaseId || null : null,
           milestoneId: projectId ? dto.milestoneId || null : null,
-          title: dto.title.trim(),
+          title,
           description: dto.description ?? null,
           domain,
           priority: dto.priority ?? 'MEDIUM',
           status,
           progress,
-          startDate: toDateOnly(dto.startDate),
-          endDate: toDateOnly(dto.endDate),
+          startDate,
+          endDate,
           estimatedHours: dto.estimatedHours ?? 0,
           actualHours: dto.actualHours ?? 0,
           assigneeId: projectId ? (dto.assigneeId ?? null) : user.id,
@@ -512,12 +566,9 @@ export class TasksService {
         },
       });
 
-      if (dto.attachmentIds?.length) {
-        await tx.attachment.updateMany({
-          where: { id: { in: dto.attachmentIds } },
-          data: { taskId: task.id },
-        });
-      }
+      await this.projects.bindUnattachedFiles(tx, dto.attachmentIds, user.id, {
+        taskId: task.id,
+      });
 
       await tx.taskAuditLog.create({
         data: {
@@ -548,7 +599,12 @@ export class TasksService {
       .filter(([, v]) => v !== undefined)
       .map(([k]) => k);
 
-    const targetProjectId = dto.projectId !== undefined ? dto.projectId : existing.projectId;
+    // Block cross-project hijacking or stripping a project task back into a private inbox
+    if (existing.projectId && dto.projectId !== undefined && dto.projectId !== existing.projectId) {
+      throw new BadRequestException('不支持将项目内任务跨项目迁移或移回个人收集箱');
+    }
+
+    const targetProjectId = existing.projectId ?? (dto.projectId ? dto.projectId : null);
     const nextDomain = dto.domain ?? existing.domain;
 
     if (!existing.projectId) {
@@ -556,7 +612,6 @@ export class TasksService {
         throw new ForbiddenException('无权编辑他人的个人收集箱待办');
       }
       if (targetProjectId) {
-        // Promoting personal inbox item into a project
         const ctx = await this.projects.getPermContext(targetProjectId, user);
         if (!this.perms.canManageDomainTask(ctx, nextDomain)) {
           throw new ForbiddenException(`无权将待办转入目标项目的「${nextDomain}」领域`);
@@ -571,12 +626,30 @@ export class TasksService {
           domain: existing.domain,
           assigneeId: existing.assigneeId,
           creatorId: existing.creatorId,
+          status: existing.status,
         },
         patchKeys,
         dto.status,
         user.id,
         dto.domain,
       );
+    }
+
+    const nextStart = dto.startDate !== undefined ? toDateOnly(dto.startDate) : existing.startDate;
+    const nextEnd = dto.endDate !== undefined ? toDateOnly(dto.endDate) : existing.endDate;
+    if (nextStart && nextEnd && nextEnd < nextStart) {
+      throw new BadRequestException('任务截止日期不能早于开始日期');
+    }
+
+    if (targetProjectId) {
+      await this.projects.assertProjectRefsBelong(targetProjectId, {
+        iterationId: dto.iterationId !== undefined ? dto.iterationId || null : undefined,
+        phaseId: dto.phaseId !== undefined ? dto.phaseId || null : undefined,
+        milestoneId: dto.milestoneId !== undefined ? dto.milestoneId || null : undefined,
+        requirementId: dto.requirementId !== undefined ? dto.requirementId || null : undefined,
+        relatedTaskId: dto.relatedTaskId !== undefined ? dto.relatedTaskId || null : undefined,
+        selfTaskId: taskId,
+      });
     }
 
     let nextProgress = dto.progress ?? existing.progress;
@@ -589,6 +662,9 @@ export class TasksService {
         completedAt = new Date();
       } else if (dto.status !== 'DONE' && existing.status === 'DONE') {
         completedAt = null;
+        if (dto.progress === undefined) {
+          nextProgress = dto.status === 'TODO' ? 0 : 50;
+        }
         if (existing.kind === 'BUG') reopenIncrement = 1;
       } else if (
         existing.kind === 'BUG' &&
@@ -639,13 +715,23 @@ export class TasksService {
       await tx.task.update({
         where: { id: taskId },
         data: {
-          ...(dto.projectId !== undefined ? { projectId: dto.projectId || null } : {}),
-          ...(dto.iterationId !== undefined ? { iterationId: dto.iterationId || null } : {}),
+          ...(dto.projectId !== undefined ? { projectId: targetProjectId } : {}),
+          ...(targetProjectId === null
+            ? {
+                iterationId: null,
+                requirementId: null,
+                relatedTaskId: null,
+                phaseId: null,
+                milestoneId: null,
+              }
+            : {
+                ...(dto.iterationId !== undefined ? { iterationId: dto.iterationId || null } : {}),
+                ...(dto.requirementId !== undefined ? { requirementId: dto.requirementId || null } : {}),
+                ...(dto.relatedTaskId !== undefined ? { relatedTaskId: dto.relatedTaskId || null } : {}),
+                ...(dto.phaseId !== undefined ? { phaseId: dto.phaseId || null } : {}),
+                ...(dto.milestoneId !== undefined ? { milestoneId: dto.milestoneId || null } : {}),
+              }),
           ...(dto.severity !== undefined ? { severity: dto.severity } : {}),
-          ...(dto.requirementId !== undefined ? { requirementId: dto.requirementId || null } : {}),
-          ...(dto.relatedTaskId !== undefined ? { relatedTaskId: dto.relatedTaskId || null } : {}),
-          ...(dto.phaseId !== undefined ? { phaseId: dto.phaseId || null } : {}),
-          ...(dto.milestoneId !== undefined ? { milestoneId: dto.milestoneId || null } : {}),
           ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
           ...(dto.description !== undefined ? { description: dto.description } : {}),
           ...(dto.domain !== undefined ? { domain: dto.domain } : {}),
@@ -654,8 +740,8 @@ export class TasksService {
           progress: nextProgress,
           completedAt,
           ...(reopenIncrement > 0 ? { reopenCount: { increment: reopenIncrement } } : {}),
-          ...(dto.startDate !== undefined ? { startDate: toDateOnly(dto.startDate) } : {}),
-          ...(dto.endDate !== undefined ? { endDate: toDateOnly(dto.endDate) } : {}),
+          ...(dto.startDate !== undefined ? { startDate: nextStart } : {}),
+          ...(dto.endDate !== undefined ? { endDate: nextEnd } : {}),
           ...(dto.estimatedHours !== undefined ? { estimatedHours: dto.estimatedHours } : {}),
           ...(dto.actualHours !== undefined ? { actualHours: dto.actualHours } : {}),
           ...(dto.assigneeId !== undefined ? { assigneeId: dto.assigneeId || null } : {}),
@@ -722,19 +808,28 @@ export class TasksService {
   async addSubtask(taskId: string, user: User, dto: CreateSubtaskDto) {
     const task = await this.prisma.task.findFirst({ where: { id: taskId, deletedAt: null } });
     if (!task) throw new NotFoundException('任务不存在');
-    if (task.projectId) {
+
+    if (!task.projectId) {
+      if (task.creatorId !== user.id) {
+        throw new ForbiddenException('无权操作他人的个人收集箱子任务');
+      }
+    } else {
       const ctx = await this.projects.getPermContext(task.projectId, user);
-      this.perms.assertTaskUpdateAllowed(
-        ctx,
-        { kind: task.kind, domain: task.domain, assigneeId: task.assigneeId, creatorId: task.creatorId },
-        ['status'],
-        undefined,
-        user.id,
-      );
+      this.perms.assertNotArchived(ctx);
+      const allow =
+        this.perms.canManageDomainTask(ctx, task.domain) ||
+        (task.kind === 'BUG' && this.perms.canVerifyOrReopenBug(ctx, task, user.id));
+      if (!allow) {
+        throw new ForbiddenException('仅项目经理或对应领域负责人可新增子任务拆解项');
+      }
     }
+
+    const title = dto.title.trim();
+    if (!title) throw new BadRequestException('子任务标题不能为空');
+
     const count = await this.prisma.subtask.count({ where: { taskId } });
     return this.prisma.subtask.create({
-      data: { taskId, title: dto.title.trim(), sortOrder: count },
+      data: { taskId, title, sortOrder: count },
     });
   }
 
@@ -743,22 +838,41 @@ export class TasksService {
       where: { id: subId },
       include: { task: true },
     });
-    if (!sub) throw new NotFoundException('子任务不存在');
-    if (sub.task.projectId) {
+    if (!sub || sub.task.deletedAt) throw new NotFoundException('子任务不存在');
+
+    const isRenaming = dto.title !== undefined && dto.title.trim() !== sub.title;
+
+    if (!sub.task.projectId) {
+      if (sub.task.creatorId !== user.id) {
+        throw new ForbiddenException('无权操作他人的个人收集箱子任务');
+      }
+    } else {
       const ctx = await this.projects.getPermContext(sub.task.projectId, user);
-      this.perms.assertTaskUpdateAllowed(
-        ctx,
-        {
-          kind: sub.task.kind,
-          domain: sub.task.domain,
-          assigneeId: sub.task.assigneeId,
-          creatorId: sub.task.creatorId,
-        },
-        ['status'],
-        undefined,
-        user.id,
-      );
+      if (isRenaming) {
+        this.perms.assertNotArchived(ctx);
+        const allowRename =
+          this.perms.canManageDomainTask(ctx, sub.task.domain) ||
+          (sub.task.kind === 'BUG' && this.perms.canVerifyOrReopenBug(ctx, sub.task, user.id));
+        if (!allowRename) {
+          throw new ForbiddenException('仅项目经理或对应领域负责人可修改子任务标题，执行人仅可勾选完成状态');
+        }
+      } else {
+        this.perms.assertTaskUpdateAllowed(
+          ctx,
+          {
+            kind: sub.task.kind,
+            domain: sub.task.domain,
+            assigneeId: sub.task.assigneeId,
+            creatorId: sub.task.creatorId,
+            status: sub.task.status,
+          },
+          ['isDone'],
+          undefined,
+          user.id,
+        );
+      }
     }
+
     return this.prisma.subtask.update({
       where: { id: subId },
       data: {
@@ -773,13 +887,19 @@ export class TasksService {
       where: { id: subId },
       include: { task: true },
     });
-    if (!sub) throw new NotFoundException('子任务不存在');
-    if (sub.task.projectId) {
+    if (!sub || sub.task.deletedAt) throw new NotFoundException('子任务不存在');
+
+    if (!sub.task.projectId) {
+      if (sub.task.creatorId !== user.id) {
+        throw new ForbiddenException('无权删除他人的个人收集箱子任务');
+      }
+    } else {
       const ctx = await this.projects.getPermContext(sub.task.projectId, user);
       if (!this.perms.canManageDomainTask(ctx, sub.task.domain)) {
         throw new ForbiddenException('仅负责人或项目经理可删除子任务');
       }
     }
+
     await this.prisma.subtask.delete({ where: { id: subId } });
     return { deleted: true };
   }
@@ -794,6 +914,29 @@ export class TasksService {
       throw new ForbiddenException('仅项目经理或本领域负责人可设置任务上下游依赖');
     }
 
+    // Deduplicate predecessors by predecessorId
+    const dedupMap = new Map<string, DepInputItemDto>();
+    for (const item of dto.predecessors) {
+      dedupMap.set(item.predecessorId, item);
+    }
+    const uniquePreds = Array.from(dedupMap.values());
+    const predIds = uniquePreds.map((p) => p.predecessorId);
+
+    // Strictly verify all predecessors belong to the SAME project & are active (prevents inbox leak & cross-project cycle bypass)
+    if (predIds.length > 0) {
+      const validPreds = await this.prisma.task.findMany({
+        where: {
+          id: { in: predIds },
+          projectId: task.projectId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (validPreds.length !== predIds.length) {
+        throw new BadRequestException('部分前置任务不存在、已删除或不属于当前项目');
+      }
+    }
+
     const existingEdges = await this.prisma.taskDependency.findMany({
       where: {
         successor: { projectId: task.projectId, deletedAt: null },
@@ -802,13 +945,13 @@ export class TasksService {
       select: { predecessorId: true, successorId: true },
     });
 
-    if (hasDependencyCycle(existingEdges, taskId, dto.predecessors)) {
+    if (hasDependencyCycle(existingEdges, taskId, uniquePreds)) {
       throw new BadRequestException('检测到循环依赖（闭环连线），请检查上下游任务关系');
     }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.taskDependency.deleteMany({ where: { successorId: taskId } });
-      for (const item of dto.predecessors) {
+      for (const item of uniquePreds) {
         await tx.taskDependency.create({
           data: {
             predecessorId: item.predecessorId,
@@ -823,8 +966,8 @@ export class TasksService {
           taskId,
           actorId: user.id,
           action: 'DEPS_UPDATED',
-          changes: { count: dto.predecessors.length },
-          summary: `${user.displayName} 更新了上下游依赖连线（共 ${dto.predecessors.length} 条）`,
+          changes: { count: uniquePreds.length },
+          summary: `${user.displayName} 更新了上下游依赖连线（共 ${uniquePreds.length} 条）`,
         },
       });
     });
@@ -874,8 +1017,8 @@ export class TasksController {
   }
 
   @Get('tasks/:id/audit-logs')
-  listLogs(@Param('id') id: string) {
-    return this.service.listAuditLogs(id);
+  listLogs(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.service.listAuditLogs(id, user);
   }
 
   @Post('tasks')

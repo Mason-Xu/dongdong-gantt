@@ -74,6 +74,10 @@ describe('End-to-End Domain Workflows (Contract 5 Phases, Iterations, Requiremen
         roles: user.roles,
         projectStatus: 'ACTIVE',
       })),
+      assertProjectRefsBelong: jest.fn(async (_pid: string, refs: any) => ({
+        requirementIterationId: refs.requirementId === 'req-1' ? 'iter-2' : null,
+      })),
+      bindUnattachedFiles: jest.fn(async () => undefined),
     };
 
     const mockPrisma: any = {
@@ -101,6 +105,10 @@ describe('End-to-End Domain Workflows (Contract 5 Phases, Iterations, Requiremen
         }),
         findFirst: jest.fn(async ({ where }) => tasksStore.get(where.id) || null),
         findUnique: jest.fn(async ({ where }) => tasksStore.get(where.id) || null),
+        findMany: jest.fn(async ({ where }) => {
+          const ids: string[] = where?.id?.in ?? [];
+          return ids.map((id) => ({ id }));
+        }),
         update: jest.fn(async ({ where, data }) => {
           const cur = tasksStore.get(where.id);
           const next = {
@@ -207,8 +215,8 @@ describe('End-to-End Domain Workflows (Contract 5 Phases, Iterations, Requiremen
             creator: { id: 'u-prod', displayName: '林晓', username: 'linxiao' },
             attachments: [],
             tasks: [
-              { id: 't1', status: 'DONE', progress: 100, estimatedHours: 20, actualHours: 18, deletedAt: null },
-              { id: 't2', status: 'IN_PROGRESS', progress: 50, estimatedHours: 30, actualHours: 16, deletedAt: null },
+              { id: 't1', projectId: 'p1', status: 'DONE', progress: 100, estimatedHours: 20, actualHours: 18, deletedAt: null },
+              { id: 't2', projectId: 'p1', status: 'IN_PROGRESS', progress: 50, estimatedHours: 30, actualHours: 16, deletedAt: null },
             ],
           },
         ]),

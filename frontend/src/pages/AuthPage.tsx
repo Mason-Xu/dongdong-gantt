@@ -15,11 +15,13 @@ import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { UserInfo } from '../types/models';
 
+const SHOW_DEMO_HINT = import.meta.env.VITE_SHOW_DEMO_HINT === 'true';
+
 export const AuthPage: React.FC = () => {
   const { loginWithToken } = useAuth();
   const [tab, setTab] = useState<'login' | 'register'>('login');
-  const [account, setAccount] = useState('admin');
-  const [password, setPassword] = useState('Admin@123456');
+  const [account, setAccount] = useState('');
+  const [password, setPassword] = useState('');
 
   const [regEmail, setRegEmail] = useState('');
   const [regUsername, setRegUsername] = useState('');
@@ -33,6 +35,7 @@ export const AuthPage: React.FC = () => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -50,6 +53,7 @@ export const AuthPage: React.FC = () => {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setPendingMsg(null);
     setSubmitting(true);
@@ -161,6 +165,7 @@ export const AuthPage: React.FC = () => {
                 size="small"
                 fullWidth
                 required
+                autoComplete="username"
                 value={account}
                 onChange={(e) => setAccount(e.target.value)}
               />
@@ -170,6 +175,7 @@ export const AuthPage: React.FC = () => {
                 size="small"
                 fullWidth
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
@@ -177,11 +183,17 @@ export const AuthPage: React.FC = () => {
                 {submitting ? '正在登录...' : '登录工作台'}
               </Button>
               <Divider sx={{ my: 0.5 }} />
-              <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.6 }}>
-                演示体验账号（全角色可切换测试）：<br />
-                • 管理员/项目经理+前端：<b>admin</b> / <b>Admin@123456</b><br />
-                • 产品经理：<b>linxiao</b> · UI设计：<b>suqing</b> · 后端负责人：<b>zhouhao</b> · 组员：<b>zhaoyang</b>（密码同上）
-              </Typography>
+              {SHOW_DEMO_HINT ? (
+                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.6 }}>
+                  本地演示体验模式（全角色可切换测试）：<br />
+                  • 管理员/项目经理+前端：<b>admin</b> / <b>Admin@123456</b><br />
+                  • 产品经理：<b>linxiao</b> · UI设计：<b>suqing</b> · 后端负责人：<b>zhouhao</b> · 组员：<b>zhaoyang</b>
+                </Typography>
+              ) : (
+                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.6 }}>
+                  系统已开启防暴力破解与邀请制审核保护。首次部署空库时，首位注册账号将自动成为系统管理员。
+                </Typography>
+              )}
             </Box>
           ) : (
             <Box component="form" onSubmit={handleRegister} sx={{ display: 'flex', flexDirection: 'column', gap: 1.8 }}>
@@ -196,10 +208,11 @@ export const AuthPage: React.FC = () => {
               />
               <TextField
                 label="登录用户名"
-                placeholder="例如：zhangwei"
+                placeholder="字母、数字、下划线（例如：zhangwei）"
                 size="small"
                 required
                 fullWidth
+                autoComplete="username"
                 value={regUsername}
                 onChange={(e) => setRegUsername(e.target.value)}
               />
@@ -210,15 +223,17 @@ export const AuthPage: React.FC = () => {
                 size="small"
                 required
                 fullWidth
+                autoComplete="email"
                 value={regEmail}
                 onChange={(e) => setRegEmail(e.target.value)}
               />
               <TextField
-                label="登录密码（至少 6 位）"
+                label="登录密码（8~72位，需同时包含字母与数字）"
                 type="password"
                 size="small"
                 required
                 fullWidth
+                autoComplete="new-password"
                 value={regPassword}
                 onChange={(e) => setRegPassword(e.target.value)}
               />

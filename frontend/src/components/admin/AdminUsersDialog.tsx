@@ -15,6 +15,7 @@ import {
 } from '@mui/material';
 import { apiFetch } from '../../api/client';
 import { UserInfo } from '../../types/models';
+import { copyTextReliable } from '../../utils/date';
 
 interface Props {
   open: boolean;
@@ -24,7 +25,8 @@ interface Props {
 export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [invites, setInvites] = useState<Array<{ id: string; code: string; maxUses: number; usedCount: number }>>([]);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ severity: 'info' | 'error' | 'success'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = async () => {
     const [u, inv] = await Promise.all([
@@ -36,21 +38,41 @@ export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
   };
 
   useEffect(() => {
-    if (open) load().catch((e) => setMsg(e.message));
+    if (open) {
+      setMsg(null);
+      load().catch((e) => setMsg({ severity: 'error', text: e.message }));
+    }
   }, [open]);
 
   const patchUser = async (id: string, body: Record<string, unknown>) => {
-    await apiFetch(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
-    await load();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      await load();
+      setMsg({ severity: 'success', text: '用户权限/状态已更新' });
+    } catch (e: any) {
+      setMsg({ severity: 'error', text: e.message || '更新失败' });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const genInvite = async () => {
-    const created = await apiFetch<{ code: string }>('/admin/invites', {
-      method: 'POST',
-      body: JSON.stringify({ maxUses: 10, expiresInDays: 30 }),
-    });
-    setMsg(`已生成新邀请码：${created.code}（10次有效）`);
-    await load();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const created = await apiFetch<{ code: string }>('/admin/invites', {
+        method: 'POST',
+        body: JSON.stringify({ maxUses: 10, expiresInDays: 30 }),
+      });
+      setMsg({ severity: 'success', text: `已生成高强度随机邀请码：${created.code}（10次有效，30天过期）` });
+      await load();
+    } catch (e: any) {
+      setMsg({ severity: 'error', text: e.message || '生成邀请码失败' });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -58,8 +80,8 @@ export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
       <DialogTitle sx={{ fontWeight: 700 }}>系统用户注册审核与建项资格管理</DialogTitle>
       <DialogContent dividers>
         {msg && (
-          <Alert severity="info" sx={{ mb: 2 }} onClose={() => setMsg(null)}>
-            {msg}
+          <Alert severity={msg.severity} sx={{ mb: 2 }} onClose={() => setMsg(null)}>
+            {msg.text}
           </Alert>
         )}
 
@@ -67,7 +89,7 @@ export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
           <Typography variant="subtitle2" fontWeight={700}>
             快捷免审邀请码
           </Typography>
-          <Button variant="outlined" size="small" onClick={genInvite}>
+          <Button variant="outlined" size="small" disabled={busy} onClick={genInvite}>
             + 生成新邀请码
           </Button>
         </Box>
@@ -79,9 +101,12 @@ export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
               color="primary"
               variant="outlined"
               size="small"
-              onClick={() => {
-                navigator.clipboard?.writeText(inv.code);
-                setMsg(`已复制邀请码 ${inv.code}`);
+              onClick={async () => {
+                const ok = await copyTextReliable(inv.code);
+                setMsg({
+                  severity: ok ? 'info' : 'error',
+                  text: ok ? `已复制邀请码 ${inv.code}` : `请手动复制邀请码：${inv.code}`,
+                });
               }}
             />
           ))}
@@ -136,7 +161,7 @@ export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
                     <Switch
                       size="small"
                       checked={u.canCreateProject || u.isSystemAdmin}
-                      disabled={u.isSystemAdmin}
+                      disabled={u.isSystemAdmin || busy}
                       onChange={(e) => patchUser(u.id, { canCreateProject: e.target.checked })}
                     />
                   }
@@ -147,6 +172,7 @@ export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
                     variant="contained"
                     size="small"
                     color="success"
+                    disabled={busy}
                     onClick={() => patchUser(u.id, { status: 'APPROVED' })}
                   >
                     审核通过
@@ -157,6 +183,7 @@ export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
                     variant="outlined"
                     size="small"
                     color="error"
+                    disabled={busy}
                     onClick={() => patchUser(u.id, { status: 'DISABLED' })}
                   >
                     停用
@@ -166,6 +193,7 @@ export const AdminUsersDialog: React.FC<Props> = ({ open, onClose }) => {
                   <Button
                     variant="outlined"
                     size="small"
+                    disabled={busy}
                     onClick={() => patchUser(u.id, { status: 'APPROVED' })}
                   >
                     恢复启用

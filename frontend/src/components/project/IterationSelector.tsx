@@ -14,6 +14,7 @@ import {
 } from '@mui/material';
 import { apiFetch } from '../../api/client';
 import { IterationStatus, ProjectIterationInfo } from '../../types/models';
+import { localTodayStr } from '../../utils/date';
 
 interface Props {
   projectId: string;
@@ -22,6 +23,7 @@ interface Props {
   canManage: boolean;
   onSelect: (id: string) => void;
   onChanged: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 const ITER_STATUS_MAP: Record<IterationStatus, { label: string; color: 'default' | 'primary' | 'success' }> = {
@@ -37,22 +39,24 @@ export const IterationSelector: React.FC<Props> = ({
   canManage,
   onSelect,
   onChanged,
+  onNotify,
 }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectIterationInfo | null>(null);
   const [name, setName] = useState('');
   const [goal, setGoal] = useState('');
-  const [startDate, setStartDate] = useState('2026-08-01');
-  const [endDate, setEndDate] = useState('2026-10-31');
+  const [startDate, setStartDate] = useState(localTodayStr());
+  const [endDate, setEndDate] = useState(localTodayStr(30));
   const [status, setStatus] = useState<IterationStatus>('ACTIVE');
+  const [saving, setSaving] = useState(false);
 
   const openCreate = () => {
     setEditing(null);
     const nextNo = iterations.length + 1;
     setName(`第 ${nextNo} 次迭代 (V1.${nextNo - 1})`);
     setGoal('');
-    setStartDate(new Date().toISOString().slice(0, 10));
-    setEndDate(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
+    setStartDate(localTodayStr());
+    setEndDate(localTodayStr(30));
     setStatus('PLANNING');
     setDialogOpen(true);
   };
@@ -68,20 +72,49 @@ export const IterationSelector: React.FC<Props> = ({
   };
 
   const handleSave = async () => {
-    const body = { name, goal, startDate, endDate, status };
-    if (editing) {
-      await apiFetch(`/projects/${projectId}/iterations/${editing.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(body),
-      });
-    } else {
-      await apiFetch(`/projects/${projectId}/iterations`, {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
+    if (saving || !name.trim()) return;
+    setSaving(true);
+    try {
+      const body = { name: name.trim(), goal, startDate, endDate, status };
+      if (editing) {
+        await apiFetch(`/projects/${projectId}/iterations/${editing.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+        onNotify?.('迭代信息已更新');
+      } else {
+        await apiFetch(`/projects/${projectId}/iterations`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        onNotify?.('新迭代已创建');
+      }
+      setDialogOpen(false);
+      onChanged();
+    } catch (e: any) {
+      onNotify?.(e.message || '保存迭代失败');
+    } finally {
+      setSaving(false);
     }
-    setDialogOpen(false);
-    onChanged();
+  };
+
+  const handleDelete = async () => {
+    if (!editing || saving) return;
+    if (!window.confirm(`确定删除迭代「${editing.name}」吗？其下关联的需求和任务不会被删除，而是自动转为「待分配 Backlog」。`)) {
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiFetch(`/projects/${projectId}/iterations/${editing.id}`, { method: 'DELETE' });
+      setDialogOpen(false);
+      if (selectedIterationId === editing.id) onSelect('ALL');
+      onChanged();
+      onNotify?.('迭代已删除，原关联记录已转入待分配 Backlog');
+    } catch (e: any) {
+      onNotify?.(e.message || '删除迭代失败');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const currentIter = iterations.find((i) => i.id === selectedIterationId);
@@ -126,6 +159,13 @@ export const IterationSelector: React.FC<Props> = ({
           </Tooltip>
         );
       })}
+      <Chip
+        size="small"
+        label="待分配 Backlog"
+        color={selectedIterationId === 'UNASSIGNED' ? 'primary' : 'default'}
+        variant={selectedIterationId === 'UNASSIGNED' ? 'filled' : 'outlined'}
+        onClick={() => onSelect('UNASSIGNED')}
+      />
 
       {canManage && (
         <Button size="small" variant="text" sx={{ fontSize: 12, py: 0.2 }} onClick={openCreate}>
@@ -183,11 +223,20 @@ export const IterationSelector: React.FC<Props> = ({
             <MenuItem value="COMPLETED">已完成（沉淀为历史迭代档案）</MenuItem>
           </TextField>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDialogOpen(false)}>取消</Button>
-          <Button variant="contained" onClick={handleSave}>
-            保存迭代
-          </Button>
+        <DialogActions sx={{ justifyContent: 'space-between', px: 3 }}>
+          {editing ? (
+            <Button color="error" disabled={saving} onClick={handleDelete}>
+              删除迭代
+            </Button>
+          ) : (
+            <Box />
+          )}
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button onClick={() => setDialogOpen(false)}>取消</Button>
+            <Button variant="contained" disabled={saving} onClick={handleSave}>
+              {saving ? '保存中...' : '保存迭代'}
+            </Button>
+          </Box>
         </DialogActions>
       </Dialog>
     </Box>

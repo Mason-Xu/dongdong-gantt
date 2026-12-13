@@ -19,27 +19,37 @@ import {
 import {
   IterationStatus,
   PhaseStatus,
+  Prisma,
   ProjectRole,
   ProjectStatus,
   ProjectType,
   TaskDomain,
   User,
 } from '@prisma/client';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
   IsArray,
   IsEnum,
   IsInt,
   IsOptional,
   IsString,
+  MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
 import { Response } from 'express';
 import { CurrentUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionService, ProjectPermContext } from '../common/permissions/permission.service';
-import { fmtDateOnly, toDateOnly, toNum } from '../common/utils/date.util';
+import {
+  fmtDateOnly,
+  fmtTimestampDateCN,
+  sanitizeCsvCell,
+  todayDateStrCN,
+  toDateOnly,
+  toNum,
+} from '../common/utils/date.util';
 import { PrismaService } from '../prisma/prisma.module';
 
 const STANDARD_CONTRACT_PHASES = [
@@ -50,13 +60,17 @@ const STANDARD_CONTRACT_PHASES = [
   '项目终验',
 ];
 
+const DAY_MS = 86400000;
+
 export class CreateProjectDto {
   @IsString()
   @MinLength(2)
+  @MaxLength(120)
   name: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000)
   description?: string;
 
   @IsEnum(ProjectType)
@@ -72,10 +86,13 @@ export class CreateProjectDto {
 export class UpdateProjectDto {
   @IsOptional()
   @IsString()
+  @MinLength(2)
+  @MaxLength(120)
   name?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000)
   description?: string;
 
   @IsOptional()
@@ -97,12 +114,14 @@ export class MemberRoleItemDto {
 
   @IsArray()
   @ArrayNotEmpty()
+  @ArrayMaxSize(10)
   @IsEnum(ProjectRole, { each: true })
   roles: ProjectRole[];
 }
 
 export class UpdateMembersDto {
   @IsArray()
+  @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => MemberRoleItemDto)
   members: MemberRoleItemDto[];
@@ -111,6 +130,8 @@ export class UpdateMembersDto {
 export class UpdatePhaseDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(80)
   name?: string;
 
   @IsOptional()
@@ -127,12 +148,15 @@ export class UpdatePhaseDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   remark?: string;
 }
 
 export class UpsertMilestoneDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(100)
   name?: string;
 
   @IsOptional()
@@ -144,21 +168,26 @@ export class UpsertMilestoneDto {
   status?: PhaseStatus;
 
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   sortOrder?: number;
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   remark?: string;
 }
 
 export class UpsertIterationDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(100)
   name?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   goal?: string;
 
   @IsOptional()
@@ -195,6 +224,99 @@ export class ProjectsService {
       roles,
       projectStatus: project.status,
     };
+  }
+
+  /**
+   * Validates that optional project-scoped foreign keys belong strictly to `projectId`
+   * (preventing cross-project FK poisoning & archived/deleted record tampering).
+   */
+  async assertProjectRefsBelong(
+    projectId: string,
+    refs: {
+      iterationId?: string | null;
+      phaseId?: string | null;
+      milestoneId?: string | null;
+      requirementId?: string | null;
+      relatedTaskId?: string | null;
+      selfTaskId?: string;
+    },
+  ): Promise<{ requirementIterationId: string | null }> {
+    let requirementIterationId: string | null = null;
+
+    if (refs.iterationId) {
+      const it = await this.prisma.projectIteration.findFirst({
+        where: { id: refs.iterationId, projectId },
+        select: { id: true },
+      });
+      if (!it) throw new BadRequestException('指定的项目迭代不存在或不属于当前项目');
+    }
+
+    if (refs.phaseId) {
+      const ph = await this.prisma.projectPhase.findFirst({
+        where: { id: refs.phaseId, projectId },
+        select: { id: true },
+      });
+      if (!ph) throw new BadRequestException('指定的项目阶段不存在或不属于当前项目');
+    }
+
+    if (refs.milestoneId) {
+      const ms = await this.prisma.projectMilestone.findFirst({
+        where: { id: refs.milestoneId, projectId },
+        select: { id: true },
+      });
+      if (!ms) throw new BadRequestException('指定的项目里程碑不存在或不属于当前项目');
+    }
+
+    if (refs.requirementId) {
+      const req = await this.prisma.requirement.findFirst({
+        where: { id: refs.requirementId, projectId, deletedAt: null },
+        select: { id: true, iterationId: true },
+      });
+      if (!req) throw new BadRequestException('关联的需求不存在或不属于当前项目');
+      requirementIterationId = req.iterationId;
+    }
+
+    if (refs.relatedTaskId) {
+      if (refs.selfTaskId && refs.relatedTaskId === refs.selfTaskId) {
+        throw new BadRequestException('不能将任务关联到自身');
+      }
+      const rt = await this.prisma.task.findFirst({
+        where: { id: refs.relatedTaskId, projectId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!rt) throw new BadRequestException('关联的研发任务不存在或不属于当前项目');
+    }
+
+    return { requirementIterationId };
+  }
+
+  /**
+   * Safely binds only unattached files uploaded by the current user,
+   * preventing cross-task/archived/private-inbox attachment hijacking.
+   */
+  async bindUnattachedFiles(
+    tx: Prisma.TransactionClient,
+    attachmentIds: string[] | undefined,
+    uploaderId: string,
+    target: { taskId?: string | null; commentId?: string | null; requirementId?: string | null },
+  ): Promise<void> {
+    if (!attachmentIds?.length) return;
+    const uniqueIds = Array.from(new Set(attachmentIds.filter(Boolean)));
+    if (uniqueIds.length === 0) return;
+
+    const res = await tx.attachment.updateMany({
+      where: {
+        id: { in: uniqueIds },
+        uploaderId,
+        taskId: null,
+        commentId: null,
+        requirementId: null,
+      },
+      data: target,
+    });
+    if (res.count !== uniqueIds.length) {
+      throw new BadRequestException('部分附件不存在、无权使用或已绑定到其他记录');
+    }
   }
 
   private serializeProject(p: any) {
@@ -287,19 +409,22 @@ export class ProjectsService {
     if (!user.isSystemAdmin && !user.canCreateProject) {
       throw new ForbiddenException('当前账号未开通「新建项目资格」，请联系系统管理员授权');
     }
+    const name = dto.name.trim();
+    if (name.length < 2) throw new BadRequestException('项目名称至少 2 个有效字符');
+
     const start = toDateOnly(dto.startDate);
     const end = toDateOnly(dto.endDate);
     if (!start || !end || end < start) {
       throw new BadRequestException('项目结束日期不能早于开始日期');
     }
 
-    const totalMs = Math.max(86400000 * 5, end.getTime() - start.getTime());
-    const weights = [0.12, 0.10, 0.52, 0.13, 0.13];
+    const totalDays = Math.max(5, Math.round((end.getTime() - start.getTime()) / DAY_MS) + 1);
+    const weights = [0.12, 0.1, 0.52, 0.13, 0.13];
 
     const created = await this.prisma.$transaction(async (tx) => {
       const project = await tx.project.create({
         data: {
-          name: dto.name.trim(),
+          name,
           description: dto.description?.trim() || null,
           type: dto.type,
           status: 'ACTIVE',
@@ -316,15 +441,23 @@ export class ProjectsService {
       });
 
       if (dto.type === 'CONTRACT') {
-        let cursor = start.getTime();
+        let dayOffset = 0;
+        const maxOffset = Math.max(0, Math.round((end.getTime() - start.getTime()) / DAY_MS));
         for (let i = 0; i < STANDARD_CONTRACT_PHASES.length; i++) {
-          const pStart = new Date(cursor);
-          const span = Math.round(totalMs * weights[i]);
-          const pEnd =
+          const remainingPhases = STANDARD_CONTRACT_PHASES.length - 1 - i;
+          const pStartOffset = Math.min(dayOffset, maxOffset);
+          const plannedDays = Math.max(1, Math.round(totalDays * weights[i]));
+          const pEndOffset =
             i === STANDARD_CONTRACT_PHASES.length - 1
-              ? end
-              : new Date(Math.min(end.getTime(), cursor + Math.max(86400000, span - 86400000)));
-          cursor = Math.min(end.getTime(), pEnd.getTime() + 86400000);
+              ? maxOffset
+              : Math.min(
+                  Math.max(pStartOffset, maxOffset - remainingPhases),
+                  pStartOffset + plannedDays - 1,
+                );
+
+          const pStart = new Date(start.getTime() + pStartOffset * DAY_MS);
+          const pEnd = new Date(start.getTime() + pEndOffset * DAY_MS);
+          dayOffset = Math.min(maxOffset, pEndOffset + 1);
 
           await tx.projectPhase.create({
             data: {
@@ -367,9 +500,30 @@ export class ProjectsService {
     if (!this.perms.canManageProject(ctx)) {
       throw new ForbiddenException('仅项目经理或系统管理员可修改项目设置');
     }
-    const nextStatus = dto.status;
-    const archivedAt =
-      nextStatus === 'ARCHIVED' ? new Date() : nextStatus ? null : undefined;
+
+    const existing = await this.prisma.project.findUnique({ where: { id: projectId } });
+    if (!existing) throw new NotFoundException('项目不存在');
+
+    // Enforce ARCHIVED read-only lock except explicit unarchive action by PM
+    if (existing.status === 'ARCHIVED') {
+      const isUnarchiving = dto.status !== undefined && dto.status !== 'ARCHIVED';
+      if (!isUnarchiving) {
+        throw new ForbiddenException('项目已归档处于历史只读保护状态，请先由项目经理「解除归档」后再编辑');
+      }
+    }
+
+    const nextStart = dto.startDate ? toDateOnly(dto.startDate)! : existing.startDate;
+    const nextEnd = dto.endDate ? toDateOnly(dto.endDate)! : existing.endDate;
+    if (nextEnd < nextStart) {
+      throw new BadRequestException('项目结束日期不能早于开始日期');
+    }
+
+    let archivedAt: Date | null | undefined = undefined;
+    if (dto.status === 'ARCHIVED' && existing.status !== 'ARCHIVED') {
+      archivedAt = new Date();
+    } else if (dto.status && dto.status !== 'ARCHIVED' && existing.status === 'ARCHIVED') {
+      archivedAt = null;
+    }
 
     const updated = await this.prisma.project.update({
       where: { id: projectId },
@@ -378,8 +532,8 @@ export class ProjectsService {
         ...(dto.description !== undefined ? { description: dto.description } : {}),
         ...(dto.status ? { status: dto.status } : {}),
         ...(archivedAt !== undefined ? { archivedAt } : {}),
-        ...(dto.startDate ? { startDate: toDateOnly(dto.startDate)! } : {}),
-        ...(dto.endDate ? { endDate: toDateOnly(dto.endDate)! } : {}),
+        ...(dto.startDate ? { startDate: nextStart } : {}),
+        ...(dto.endDate ? { endDate: nextEnd } : {}),
       },
       include: this.projectInclude(),
     });
@@ -393,20 +547,40 @@ export class ProjectsService {
     }
     this.perms.assertNotArchived(ctx);
 
-    const hasAtLeastOnePm = dto.members.some((m) => m.roles.includes('PM'));
+    // Deduplicate member entries by userId (merging roles if duplicated)
+    const mergedMap = new Map<string, ProjectRole[]>();
+    for (const item of dto.members) {
+      const prev = mergedMap.get(item.userId) ?? [];
+      mergedMap.set(item.userId, Array.from(new Set([...prev, ...item.roles])));
+    }
+    const normalizedMembers = Array.from(mergedMap.entries()).map(([userId, roles]) => ({
+      userId,
+      roles,
+    }));
+
+    const hasAtLeastOnePm = normalizedMembers.some((m) => m.roles.includes('PM'));
     if (!hasAtLeastOnePm) {
       throw new BadRequestException('项目必须至少保留一名「项目经理」角色成员');
     }
 
+    // Verify all userIds exist and are APPROVED accounts
+    const userIds = normalizedMembers.map((m) => m.userId);
+    const validUsers = await this.prisma.user.findMany({
+      where: { id: { in: userIds }, status: 'APPROVED' },
+      select: { id: true },
+    });
+    if (validUsers.length !== userIds.length) {
+      throw new BadRequestException('部分成员不存在或尚未通过审核，无法加入项目');
+    }
+
     await this.prisma.$transaction(async (tx) => {
       await tx.projectMember.deleteMany({ where: { projectId } });
-      for (const item of dto.members) {
-        const uniqueRoles = Array.from(new Set(item.roles));
+      for (const item of normalizedMembers) {
         await tx.projectMember.create({
           data: {
             projectId,
             userId: item.userId,
-            roles: uniqueRoles,
+            roles: item.roles,
           },
         });
       }
@@ -425,12 +599,18 @@ export class ProjectsService {
     });
     if (!phase) throw new NotFoundException('项目阶段不存在');
 
+    const nextStart = dto.startDate ? toDateOnly(dto.startDate)! : phase.startDate;
+    const nextEnd = dto.endDate ? toDateOnly(dto.endDate)! : phase.endDate;
+    if (nextEnd < nextStart) {
+      throw new BadRequestException('阶段结束日期不能早于开始日期');
+    }
+
     const updated = await this.prisma.projectPhase.update({
       where: { id: phaseId },
       data: {
         ...(dto.name ? { name: dto.name.trim() } : {}),
-        ...(dto.startDate ? { startDate: toDateOnly(dto.startDate)! } : {}),
-        ...(dto.endDate ? { endDate: toDateOnly(dto.endDate)! } : {}),
+        ...(dto.startDate ? { startDate: nextStart } : {}),
+        ...(dto.endDate ? { endDate: nextEnd } : {}),
         ...(dto.status ? { status: dto.status } : {}),
         ...(dto.remark !== undefined ? { remark: dto.remark } : {}),
       },
@@ -447,14 +627,15 @@ export class ProjectsService {
     if (!this.perms.canEditPhasesOrMilestones(ctx)) {
       throw new ForbiddenException('仅项目经理可管理项目里程碑节点');
     }
-    if (!dto.name || !dto.targetDate) {
+    if (!dto.name?.trim() || !dto.targetDate) {
       throw new BadRequestException('请填写里程碑名称与目标日期');
     }
+    const targetDate = toDateOnly(dto.targetDate)!;
     const created = await this.prisma.projectMilestone.create({
       data: {
         projectId,
         name: dto.name.trim(),
-        targetDate: toDateOnly(dto.targetDate)!,
+        targetDate,
         status: dto.status ?? 'NOT_STARTED',
         sortOrder: dto.sortOrder ?? 0,
         remark: dto.remark ?? null,
@@ -468,10 +649,16 @@ export class ProjectsService {
     if (!this.perms.canEditPhasesOrMilestones(ctx)) {
       throw new ForbiddenException('仅项目经理可管理项目里程碑节点');
     }
+    // Enforce project ownership (prevents cross-project IDOR & archive bypass)
+    const existing = await this.prisma.projectMilestone.findFirst({
+      where: { id: msId, projectId },
+    });
+    if (!existing) throw new NotFoundException('项目里程碑不存在');
+
     const updated = await this.prisma.projectMilestone.update({
       where: { id: msId },
       data: {
-        ...(dto.name ? { name: dto.name.trim() } : {}),
+        ...(dto.name?.trim() ? { name: dto.name.trim() } : {}),
         ...(dto.targetDate ? { targetDate: toDateOnly(dto.targetDate)! } : {}),
         ...(dto.status ? { status: dto.status } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
@@ -486,11 +673,23 @@ export class ProjectsService {
     if (!this.perms.canEditPhasesOrMilestones(ctx)) {
       throw new ForbiddenException('仅项目经理可删除里程碑节点');
     }
+    // Enforce project ownership (prevents cross-project IDOR & archive bypass)
+    const existing = await this.prisma.projectMilestone.findFirst({
+      where: { id: msId, projectId },
+    });
+    if (!existing) throw new NotFoundException('项目里程碑不存在');
+
     await this.prisma.projectMilestone.delete({ where: { id: msId } });
     return { deleted: true };
   }
 
   async listIterations(projectId: string) {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { id: true },
+    });
+    if (!project) throw new NotFoundException('项目不存在');
+
     const [iters, tasks, reqs] = await Promise.all([
       this.prisma.projectIteration.findMany({
         where: { projectId },
@@ -543,28 +742,47 @@ export class ProjectsService {
     if (!dto.startDate || !dto.endDate) {
       throw new BadRequestException('请设置迭代起止日期');
     }
-    const last = await this.prisma.projectIteration.findFirst({
-      where: { projectId },
-      orderBy: { seqNo: 'desc' },
-    });
-    const seqNo = (last?.seqNo ?? 0) + 1;
-    const created = await this.prisma.projectIteration.create({
-      data: {
-        projectId,
-        seqNo,
-        name: dto.name?.trim() || `第 ${seqNo} 次迭代`,
-        goal: dto.goal?.trim() || null,
-        startDate: toDateOnly(dto.startDate)!,
-        endDate: toDateOnly(dto.endDate)!,
-        status: dto.status ?? 'PLANNING',
-        createdById: user.id,
-      },
-    });
-    return {
-      ...created,
-      startDate: fmtDateOnly(created.startDate),
-      endDate: fmtDateOnly(created.endDate),
-    };
+    const start = toDateOnly(dto.startDate)!;
+    const end = toDateOnly(dto.endDate)!;
+    if (end < start) {
+      throw new BadRequestException('迭代结束日期不能早于开始日期');
+    }
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const created = await this.prisma.$transaction(async (tx) => {
+          const last = await tx.projectIteration.findFirst({
+            where: { projectId },
+            orderBy: { seqNo: 'desc' },
+          });
+          const seqNo = (last?.seqNo ?? 0) + 1;
+          return tx.projectIteration.create({
+            data: {
+              projectId,
+              seqNo,
+              name: dto.name?.trim() || `第 ${seqNo} 次迭代`,
+              goal: dto.goal?.trim() || null,
+              startDate: start,
+              endDate: end,
+              status: dto.status ?? 'PLANNING',
+              completedAt: dto.status === 'COMPLETED' ? new Date() : null,
+              createdById: user.id,
+            },
+          });
+        });
+        return {
+          ...created,
+          startDate: fmtDateOnly(created.startDate),
+          endDate: fmtDateOnly(created.endDate),
+        };
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002' && attempt < 2) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new BadRequestException('创建迭代并发冲突，请重试');
   }
 
   async updateIteration(projectId: string, iterId: string, user: User, dto: UpsertIterationDto) {
@@ -572,15 +790,32 @@ export class ProjectsService {
     if (!this.perms.canManageIterations(ctx)) {
       throw new ForbiddenException('仅项目经理或产品经理可修改项目迭代');
     }
-    const completedAt =
-      dto.status === 'COMPLETED' ? new Date() : dto.status ? null : undefined;
+    // Enforce project ownership (prevents cross-project IDOR & archive bypass)
+    const existing = await this.prisma.projectIteration.findFirst({
+      where: { id: iterId, projectId },
+    });
+    if (!existing) throw new NotFoundException('项目迭代不存在');
+
+    const nextStart = dto.startDate ? toDateOnly(dto.startDate)! : existing.startDate;
+    const nextEnd = dto.endDate ? toDateOnly(dto.endDate)! : existing.endDate;
+    if (nextEnd < nextStart) {
+      throw new BadRequestException('迭代结束日期不能早于开始日期');
+    }
+
+    let completedAt: Date | null | undefined = undefined;
+    if (dto.status === 'COMPLETED' && existing.status !== 'COMPLETED') {
+      completedAt = new Date();
+    } else if (dto.status && dto.status !== 'COMPLETED') {
+      completedAt = null;
+    }
+
     const updated = await this.prisma.projectIteration.update({
       where: { id: iterId },
       data: {
-        ...(dto.name ? { name: dto.name.trim() } : {}),
+        ...(dto.name?.trim() ? { name: dto.name.trim() } : {}),
         ...(dto.goal !== undefined ? { goal: dto.goal } : {}),
-        ...(dto.startDate ? { startDate: toDateOnly(dto.startDate)! } : {}),
-        ...(dto.endDate ? { endDate: toDateOnly(dto.endDate)! } : {}),
+        ...(dto.startDate ? { startDate: nextStart } : {}),
+        ...(dto.endDate ? { endDate: nextEnd } : {}),
         ...(dto.status ? { status: dto.status } : {}),
         ...(completedAt !== undefined ? { completedAt } : {}),
       },
@@ -590,6 +825,21 @@ export class ProjectsService {
       startDate: fmtDateOnly(updated.startDate),
       endDate: fmtDateOnly(updated.endDate),
     };
+  }
+
+  async deleteIteration(projectId: string, iterId: string, user: User) {
+    const ctx = await this.getPermContext(projectId, user);
+    if (!this.perms.canManageIterations(ctx)) {
+      throw new ForbiddenException('仅项目经理或产品经理可删除项目迭代');
+    }
+    const existing = await this.prisma.projectIteration.findFirst({
+      where: { id: iterId, projectId },
+    });
+    if (!existing) throw new NotFoundException('项目迭代不存在');
+
+    // Schema onDelete: SetNull preserves linked tasks & requirements in unassigned backlog
+    await this.prisma.projectIteration.delete({ where: { id: iterId } });
+    return { deleted: true };
   }
 
   async getHoursSummary(projectId: string, user: User, iterationId?: string) {
@@ -618,7 +868,7 @@ export class ProjectsService {
       },
     });
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = todayDateStrCN();
     let totalEst = 0;
     let totalAct = 0;
     let overdueCount = 0;
@@ -748,7 +998,11 @@ export class ProjectsService {
       where: {
         projectId,
         deletedAt: null,
-        ...(iterationId && iterationId !== 'ALL' ? { iterationId } : {}),
+        ...(iterationId && iterationId !== 'ALL'
+          ? iterationId === 'UNASSIGNED'
+            ? { iterationId: null }
+            : { iterationId }
+          : {}),
       },
       include: {
         iteration: true,
@@ -799,13 +1053,12 @@ export class ProjectsService {
         String(est),
         String(act),
         String(+(act - est).toFixed(1)),
-        t.completedAt ? t.completedAt.toISOString().slice(0, 10) : '',
+        fmtTimestampDateCN(t.completedAt) ?? '',
       ]);
     }
 
     const csv =
-      '\uFEFF' +
-      rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+      '\uFEFF' + rows.map((r) => r.map((cell) => sanitizeCsvCell(cell)).join(',')).join('\n');
 
     return {
       filename: `${project.name}_任务与工时台账.csv`,
@@ -894,6 +1147,11 @@ export class ProjectsController {
     return this.service.updateIteration(id, iterId, user, dto);
   }
 
+  @Delete(':id/iterations/:iterId')
+  deleteIteration(@Param('id') id: string, @Param('iterId') iterId: string, @CurrentUser() user: User) {
+    return this.service.deleteIteration(id, iterId, user);
+  }
+
   @Get(':id/hours-summary')
   getHoursSummary(
     @Param('id') id: string,
@@ -911,6 +1169,7 @@ export class ProjectsController {
   ) {
     const { filename, csv } = await this.service.exportCsv(id, iterationId);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,

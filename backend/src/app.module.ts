@@ -3,6 +3,7 @@ import { AdminModule } from './admin/admin.module';
 import { AuthModule } from './auth/auth.module';
 import { CommentsModule } from './comments/comments.module';
 import { PermissionModule } from './common/permissions/permission.module';
+import { SecurityModule } from './common/security/security.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProjectsModule } from './projects/projects.module';
 import { ReportsModule } from './reports/reports.module';
@@ -22,6 +23,7 @@ export class HealthController {
 @Module({
   imports: [
     PrismaModule,
+    SecurityModule,
     PermissionModule,
     AuthModule,
     AdminModule,

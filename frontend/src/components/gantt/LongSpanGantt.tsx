@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -17,6 +17,7 @@ import {
   TaskDomain,
   TaskInfo,
 } from '../../types/models';
+import { localTodayStr } from '../../utils/date';
 
 type ZoomMode = 'day' | 'week' | 'month' | 'quarter' | 'fit';
 type GroupByMode = 'phase' | 'iteration' | 'requirement';
@@ -61,17 +62,43 @@ export const LongSpanGantt: React.FC<Props> = ({
   const [zoom, setZoom] = useState<ZoomMode>('month');
   const [groupBy, setGroupBy] = useState<GroupByMode>('phase');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [viewportWidth, setViewportWidth] = useState<number>(1040);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const ganttRef = useRef<HTMLDivElement | null>(null);
+  const didDragRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      if (el.clientWidth > 0) setViewportWidth(el.clientWidth);
+    };
+    updateWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
+  const todayStr = localTodayStr();
   const scheduledTasks = useMemo(
     () => tasks.filter((t) => Boolean(t.startDate && t.endDate)),
     [tasks],
   );
 
   // Compute timeline bounds including project dates and all task dates
-  const { originStr, totalDays, pxPerDay, totalW, topCells, botCells, vlines } = useMemo(() => {
+  const { originStr, pxPerDay, totalW, topCells, botCells, vlines } = useMemo(() => {
     let minStr = project.startDate;
     let maxStr = project.endDate;
     for (const t of scheduledTasks) {
@@ -85,13 +112,13 @@ export const LongSpanGantt: React.FC<Props> = ({
     const origin = fmtD(padStart);
     const days = Math.max(14, diffDays(origin, fmtD(padEnd)) + 1);
 
-    const availW = Math.max(640, (viewportRef.current?.clientWidth || 1040) - 290);
+    const availW = Math.max(540, viewportWidth - 290);
     let px = 4.2;
     if (zoom === 'day') px = 28;
     else if (zoom === 'week') px = 11;
     else if (zoom === 'month') px = 4.3;
     else if (zoom === 'quarter') px = 2.15;
-    else px = Math.max(1.4, (availW - 20) / days);
+    else px = Math.max(1.2, (availW - 24) / days);
 
     const width = Math.ceil(days * px);
     const top: Array<{ x: number; w: number; text: string }> = [];
@@ -152,8 +179,8 @@ export const LongSpanGantt: React.FC<Props> = ({
       Object.values(groupedTop).forEach((c) => top.push(c));
     }
 
-    return { originStr: origin, totalDays: days, pxPerDay: px, totalW: width, topCells: top, botCells: bot, vlines: lines };
-  }, [project.startDate, project.endDate, scheduledTasks, zoom, todayStr]);
+    return { originStr: origin, pxPerDay: px, totalW: width, topCells: top, botCells: bot, vlines: lines };
+  }, [project.startDate, project.endDate, scheduledTasks, zoom, todayStr, viewportWidth]);
 
   // Build hierarchical rows based on selected grouping dimension (Phase / Iteration / Requirement)
   const rows = useMemo(() => {
@@ -263,24 +290,41 @@ export const LongSpanGantt: React.FC<Props> = ({
   };
 
   const handleBarMouseDown = (e: React.MouseEvent<HTMLDivElement>, t: TaskInfo) => {
-    if (!t.startDate || !t.endDate) return;
-    if (!canDragDomain(t.domain)) {
-      onNotify(`权限受限：需项目经理或「${DOMAIN_STYLE[t.domain]?.label}负责人」才可拖拽调整排期`);
-      return;
-    }
+    if (e.button !== 0 || !t.startDate || !t.endDate) return;
+    const draggable = canDragDomain(t.domain);
     const startX = e.clientX;
     const barEl = e.currentTarget;
     const origLeft = parseFloat(barEl.style.left || '0');
     let movedDays = 0;
+    let dragActivated = false;
+    let notifiedDenied = false;
 
-    const onMove = (ev: MouseEvent) => {
-      movedDays = Math.round((ev.clientX - startX) / pxPerDay);
-      barEl.style.left = `${origLeft + movedDays * pxPerDay}px`;
-    };
-    const onUp = async () => {
+    const cleanup = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      if (movedDays !== 0) {
+      dragCleanupRef.current = null;
+    };
+
+    const onMove = (ev: MouseEvent) => {
+      const deltaPx = ev.clientX - startX;
+      if (!dragActivated && Math.abs(deltaPx) < 5) return;
+      if (!draggable) {
+        if (!notifiedDenied) {
+          notifiedDenied = true;
+          didDragRef.current = true;
+          onNotify(`权限受限：需项目经理或「${DOMAIN_STYLE[t.domain]?.label}负责人」才可拖拽调整排期`);
+        }
+        return;
+      }
+      dragActivated = true;
+      didDragRef.current = true;
+      movedDays = Math.round(deltaPx / pxPerDay);
+      barEl.style.left = `${origLeft + movedDays * pxPerDay}px`;
+    };
+
+    const onUp = async () => {
+      cleanup();
+      if (dragActivated && movedDays !== 0) {
         const newStart = addDays(t.startDate!, movedDays);
         const newEnd = addDays(t.endDate!, movedDays);
         try {
@@ -291,11 +335,19 @@ export const LongSpanGantt: React.FC<Props> = ({
           onChanged();
           onNotify(`已同步排期至 ${newStart} ~ ${newEnd}`);
         } catch (err: any) {
+          barEl.style.left = `${origLeft}px`;
           onNotify(err.message);
           onChanged();
         }
+      } else if (dragActivated) {
+        barEl.style.left = `${origLeft}px`;
       }
+      setTimeout(() => {
+        didDragRef.current = false;
+      }, 0);
     };
+
+    dragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   };
@@ -312,7 +364,9 @@ export const LongSpanGantt: React.FC<Props> = ({
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        minHeight: 460,
+        height: 'calc(100vh - 280px)',
+        minHeight: 440,
+        maxHeight: '78vh',
       }}
     >
       {/* Gantt Toolbar */}
@@ -328,6 +382,7 @@ export const LongSpanGantt: React.FC<Props> = ({
           justifyContent: 'space-between',
           flexWrap: 'wrap',
           gap: 1,
+          flexShrink: 0,
         }}
       >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -390,7 +445,7 @@ export const LongSpanGantt: React.FC<Props> = ({
       </Box>
 
       {/* Scrollable Timeline Viewport */}
-      <Box ref={viewportRef} sx={{ display: 'flex', overflow: 'auto', flex: 1, position: 'relative' }}>
+      <Box ref={viewportRef} sx={{ display: 'flex', overflow: 'auto', flex: 1, minHeight: 0, position: 'relative' }}>
         {/* Left Sticky Hierarchy Tree */}
         <Box
           sx={{
@@ -402,6 +457,8 @@ export const LongSpanGantt: React.FC<Props> = ({
             position: 'sticky',
             left: 0,
             zIndex: 6,
+            alignSelf: 'flex-start',
+            minHeight: '100%',
           }}
         >
           <Box
@@ -522,7 +579,7 @@ export const LongSpanGantt: React.FC<Props> = ({
         </Box>
 
         {/* Right Timeline Canvas */}
-        <Box sx={{ position: 'relative', minWidth: totalW }}>
+        <Box sx={{ position: 'relative', minWidth: totalW, alignSelf: 'flex-start' }}>
           {/* Two-tier Sticky Date Header */}
           <Box
             sx={{
@@ -584,7 +641,7 @@ export const LongSpanGantt: React.FC<Props> = ({
           </Box>
 
           {/* Grid Body */}
-          <Box sx={{ position: 'relative', width: totalW, height: rows.length * 38 }}>
+          <Box sx={{ position: 'relative', width: totalW, height: Math.max(200, rows.length * 38) }}>
             {vlines.map((v, i) => (
               <Box
                 key={i}
@@ -619,7 +676,7 @@ export const LongSpanGantt: React.FC<Props> = ({
             {/* SVG Dependency Connectors (FS / SS / FF) */}
             <svg
               width={totalW}
-              height={rows.length * 38}
+              height={Math.max(200, rows.length * 38)}
               style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none', zIndex: 2 }}
             >
               <defs>
@@ -640,7 +697,7 @@ export const LongSpanGantt: React.FC<Props> = ({
                   const srcIdx = rowIndexMap[dep.predecessorId];
                   if (srcIdx === undefined) return null;
                   const src = (rows[srcIdx] as { kind: 'task'; data: TaskInfo }).data;
-                  if (!src.startDate || !src.endDate || !t.startDate) return null;
+                  if (!src.startDate || !src.endDate || !t.startDate || !t.endDate) return null;
 
                   const y1 = srcIdx * 38 + 19;
                   const y2 = idx * 38 + 19;
@@ -648,7 +705,7 @@ export const LongSpanGantt: React.FC<Props> = ({
                   if (dep.type === 'SS') {
                     const x1 = diffDays(originStr, src.startDate) * pxPerDay;
                     const x2 = diffDays(originStr, t.startDate) * pxPerDay;
-                    const railX = Math.min(x1, x2) - 10;
+                    const railX = Math.max(4, Math.min(x1, x2) - 10);
                     return (
                       <path
                         key={dep.id}
@@ -662,6 +719,24 @@ export const LongSpanGantt: React.FC<Props> = ({
                     );
                   }
 
+                  if (dep.type === 'FF') {
+                    // Finish-to-Finish: connect predecessor END -> successor END via right-hand rail
+                    const x1 = (diffDays(originStr, src.endDate) + 1) * pxPerDay;
+                    const x2 = (diffDays(originStr, t.endDate) + 1) * pxPerDay;
+                    const railX = Math.min(totalW - 4, Math.max(x1, x2) + 12);
+                    return (
+                      <path
+                        key={dep.id}
+                        d={`M ${x1} ${y1} L ${railX} ${y1} L ${railX} ${y2} L ${x2 + 4} ${y2}`}
+                        fill="none"
+                        stroke="#ea580c"
+                        strokeWidth="1.6"
+                        strokeDasharray="4 2"
+                        markerEnd="url(#g-arr-ff)"
+                      />
+                    );
+                  }
+
                   const x1 = (diffDays(originStr, src.endDate) + 1) * pxPerDay;
                   const x2 = diffDays(originStr, t.startDate) * pxPerDay;
                   const midX = x2 >= x1 + 12 ? (x1 + x2) / 2 : x1 + 10;
@@ -670,19 +745,6 @@ export const LongSpanGantt: React.FC<Props> = ({
                       ? `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2 - 4} ${y2}`
                       : `M ${x1} ${y1} L ${x1 + 10} ${y1} L ${x1 + 10} ${(y1 + y2) / 2} L ${x2 - 10} ${(y1 + y2) / 2} L ${x2 - 10} ${y2} L ${x2 - 4} ${y2}`;
 
-                  if (dep.type === 'FF') {
-                    return (
-                      <path
-                        key={dep.id}
-                        d={d}
-                        fill="none"
-                        stroke="#ea580c"
-                        strokeWidth="1.5"
-                        strokeDasharray="4 2"
-                        markerEnd="url(#g-arr-ff)"
-                      />
-                    );
-                  }
                   return (
                     <path
                       key={dep.id}
@@ -773,7 +835,10 @@ export const LongSpanGantt: React.FC<Props> = ({
                   >
                     <Box
                       onMouseDown={(e) => handleBarMouseDown(e, t)}
-                      onClick={() => onSelectTask(t)}
+                      onClick={() => {
+                        if (didDragRef.current) return;
+                        onSelectTask(t);
+                      }}
                       sx={{
                         position: 'absolute',
                         left: lx,
@@ -798,13 +863,11 @@ export const LongSpanGantt: React.FC<Props> = ({
                       <Box sx={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${t.progress}%`, bgcolor: 'rgba(0,0,0,0.18)' }} />
                       {!shortBar && (
                         <span style={{ position: 'relative', zIndex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {t.assignee?.displayName ? `${t.assignee.displayName} · ` : ''}
-                          {t.title} ({t.estimatedHours}h)
+                          {t.assignee?.displayName || '待指派'} · {t.estimatedHours}/{t.actualHours}h ({t.progress}%)
                         </span>
                       )}
                     </Box>
                   </Tooltip>
-
                   {shortBar && (
                     <Box
                       onClick={() => onSelectTask(t)}
@@ -812,19 +875,14 @@ export const LongSpanGantt: React.FC<Props> = ({
                         position: 'absolute',
                         left: lx + bw + 6,
                         top: 10,
-                        fontSize: 11.5,
-                        fontWeight: 500,
-                        color: overdue ? 'error.main' : 'text.primary',
-                        bgcolor: 'rgba(255,255,255,0.88)',
-                        px: 0.6,
-                        borderRadius: 1,
+                        fontSize: 11,
+                        color: 'text.secondary',
                         whiteSpace: 'nowrap',
                         cursor: 'pointer',
                         zIndex: 3,
                       }}
                     >
-                      {t.assignee?.displayName ? `${t.assignee.displayName} · ` : ''}
-                      {t.title} ({t.estimatedHours}h)
+                      {t.assignee?.displayName || '待指派'} · {t.estimatedHours}/{t.actualHours}h
                     </Box>
                   )}
                 </Box>
