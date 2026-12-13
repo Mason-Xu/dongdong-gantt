@@ -99,23 +99,28 @@ docker images | grep -E "dongdong-gantt|postgres|caddy"
 
 ---
 
-## 四、生成强随机安全配置 `.env`
+## 四、指定数据存储目录并生成强随机安全配置 `.env`
 
 > **安全铁律**：严禁使用默认弱口令；生产环境必须保持 `SEED_DEMO=false`（禁止注入演示账号）。
+> **数据盘自定义**：通过 `--data-dir`（对应 `.env` 中的 `DATA_DIR`）可任意指定数据库与附件的宿主机存储位置，强烈建议在云服务器上指向独立挂载的数据盘（如 `/mnt/data/dongdong`），不填时默认存于当前目录下的 `./data`。
 
-### 场景 A：有公网域名（强烈推荐，自动 HTTPS）
+### 场景 A：有公网域名 + 自定义数据盘目录（强烈推荐，自动 HTTPS）
 先在域名 DNS 后台添加一条 `A` 记录，将域名（例如 `gantt.example.com`）指向本服务器公网 IP，然后执行：
 ```bash
-bash ./scripts/init-env.sh --domain gantt.example.com
+bash ./scripts/init-env.sh \
+  --domain gantt.example.com \
+  --data-dir /mnt/data/dongdong \
+  --backup-dir /mnt/backups/dongdong
 ```
 
 ### 场景 B：暂无域名，或使用宿主机已有 Nginx / 宝塔反代
 ```bash
-bash ./scripts/init-env.sh
+bash ./scripts/init-env.sh --data-dir /mnt/data/dongdong --backup-dir /mnt/backups/dongdong
 ```
+> 若后续想直接改路径，也可直接编辑 `.env` 中的 `DATA_DIR=` 与 `BACKUP_DIR=`（若已启动过且有数据，需先停止容器再把原目录整体迁移到新目录后重启）。
 > 若由宿主机已有 Nginx/宝塔接管 443 反代，建议编辑 `.env` 将 `APP_BIND_HOST=127.0.0.1`、`COOKIE_SECURE=true`，只在本机回环暴露 8080 给宿主机 Nginx，彻底杜绝公网绕过 HTTPS 直连 8080。
 
-脚本会自动生成 32 位高强度随机 `POSTGRES_PASSWORD` 与 64 位（256-bit）随机 `JWT_SECRET`，并将 `.env` 权限锁为 `600`。
+脚本会自动创建 `postgres/`、`uploads/` 及备份目录，生成 32 位高强度随机 `POSTGRES_PASSWORD` 与 64 位（256-bit）随机 `JWT_SECRET`，并将 `.env` 权限锁为 `600`。
 
 ---
 
@@ -199,10 +204,11 @@ curl -s http://127.0.0.1:8080/api/health
 ## 七、数据持久化、自动定时备份与无损版本升级
 
 ### 1. 持久化数据位置
-所有业务数据均保存在部署目录下的 `./data/` 中，删除或重建容器均不会丢失数据：
-- `./data/postgres`：PostgreSQL 16 数据库持久化卷
-- `./data/uploads`：评论粘贴截图、Bug 截图与 PRD 文档附件
-- `./data/caddy_data`：HTTPS 自动签发证书持久化目录
+所有业务数据均保存在你在 `.env` 中通过 **`DATA_DIR`** 指定的宿主机目录下（默认为 `./data`），删除或重建容器均不会丢失数据：
+- `${DATA_DIR}/postgres`：PostgreSQL 16 数据库持久化卷
+- `${DATA_DIR}/uploads`：评论粘贴截图、Bug 截图与 PRD 文档附件
+- `${DATA_DIR}/caddy_data`：HTTPS 自动签发证书持久化目录
+- `${BACKUP_DIR}`（默认为 `./backups`）：`backup.sh` 产出的数据库与附件快照目录
 
 ### 2. 配置每日凌晨自动定时备份（强烈建议）
 手动测试一次备份：

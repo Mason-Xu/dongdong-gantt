@@ -42,8 +42,8 @@
 git clone https://github.com/Mason-Xu/dongdong-gantt.git
 cd dongdong-gantt
 
-# 2. 一键生成强随机 .env（权限自动设为 600，SEED_DEMO=false）
-bash ./scripts/init-env.sh --domain gantt.example.com
+# 2. 一键生成强随机 .env（权限自动设为 600，SEED_DEMO=false；可通过 --data-dir 指定独立数据盘目录）
+bash ./scripts/init-env.sh --domain gantt.example.com --data-dir /mnt/data/dongdong
 
 # 3. 使用生产覆盖配置启动（Caddy 自动申请 Let's Encrypt HTTPS 证书 + 强制 HSTS，关闭 8080 明文暴露）
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
@@ -88,10 +88,11 @@ docker compose up -d --build
 
 ## 数据持久化、多次迭代升级与跨服务器迁移
 
-所有持久化数据均独立保存在宿主机 `./data/` 目录下，容器销毁重建不会丢失任何数据：
-- `./data/postgres`：PostgreSQL 16 数据库存储卷
-- `./data/uploads`：评论粘贴的截图、Bug 截图与 PRD 文档附件
-- `./data/caddy_data`：公网模式自动签发的 HTTPS 证书持久化目录
+所有持久化数据均独立保存在宿主机 `${DATA_DIR}`（可在 `.env` 中自由指定为独立数据盘，默认 `./data`）目录下，容器销毁重建不会丢失任何数据：
+- `${DATA_DIR}/postgres`：PostgreSQL 16 数据库存储卷
+- `${DATA_DIR}/uploads`：评论粘贴的截图、Bug 截图与 PRD 文档附件
+- `${DATA_DIR}/caddy_data`：公网模式自动签发的 HTTPS 证书持久化目录
+- `${BACKUP_DIR}`：日常备份快照存储目录（默认 `./backups`）
 
 ### 1. 日常一键备份（二进制安全）
 - **Windows (PowerShell)**：`.\scripts\backup.ps1`

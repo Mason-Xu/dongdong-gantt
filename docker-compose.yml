@@ -14,7 +14,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-dongdong_gantt}
       TZ: Asia/Shanghai
     volumes:
-      - ./data/postgres:/var/lib/postgresql/data
+      - ${DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dongdong} -d ${POSTGRES_DB:-dongdong_gantt}"]
       interval: 5s
@@ -45,7 +45,7 @@ services:
       PORT: 3000
       TZ: Asia/Shanghai
     volumes:
-      - ./data/uploads:/app/uploads
+      - ${DATA_DIR:-./data}/uploads:/app/uploads
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null 2>&1 || exit 1"]
       interval: 10s

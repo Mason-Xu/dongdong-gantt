@@ -21,17 +21,23 @@ if (Test-Path $envFile) {
     }
 }
 
-$pgUser = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { "dongdong" }
-$pgDb   = if ($env:POSTGRES_DB)   { $env:POSTGRES_DB }   else { "dongdong_gantt" }
+function Resolve-TargetDir([string]$raw) {
+    if ([System.IO.Path]::IsPathRooted($raw)) { return $raw }
+    return (Join-Path $rootDir $raw)
+}
+
+$dataRoot   = Resolve-TargetDir $(if ($env:DATA_DIR) { $env:DATA_DIR } else { "./data" })
+$uploadsDir = Join-Path $dataRoot "uploads"
+$pgUser     = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } else { "dongdong" }
+$pgDb       = if ($env:POSTGRES_DB)   { $env:POSTGRES_DB }   else { "dongdong_gantt" }
 
 $dumpPath = Join-Path $BackupFolder "database.dump"
 if (!(Test-Path $dumpPath) -or (Get-Item $dumpPath).Length -lt 64) {
     throw "未找到有效的数据库备份文件: $dumpPath"
 }
 
-Set-Location $rootDir
 Write-Host "==> [1/3] 暂停后端服务以释放数据库连接..."
-docker compose stop backend | Out-Null
+docker stop dongdong-backend | Out-Null
 
 $tmpContainerDump = "/tmp/dd_restore.dump"
 try {
@@ -44,9 +50,8 @@ try {
 
     $zipPath = Join-Path $BackupFolder "uploads.zip"
     if (Test-Path $zipPath) {
-        Write-Host "==> [3/3] 正在干净替换持久化附件与评论截图..."
-        $uploadsDir = Join-Path $rootDir "data\uploads"
-        $stageDir = Join-Path $rootDir "data\uploads_restore_stage"
+        Write-Host "==> [3/3] 正在干净替换持久化附件目录 ($uploadsDir)..."
+        $stageDir = Join-Path $dataRoot "uploads_restore_stage"
         if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
         New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
         Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
@@ -61,7 +66,7 @@ try {
 } finally {
     docker exec dongdong-db rm -f $tmpContainerDump | Out-Null
     Write-Host "==> 重启后端服务..."
-    docker compose start backend | Out-Null
+    docker start dongdong-backend | Out-Null
 }
 
 Write-Host "✅ 数据与附件恢复完成！"
