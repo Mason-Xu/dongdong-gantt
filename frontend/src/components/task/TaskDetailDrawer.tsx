@@ -8,7 +8,6 @@ import {
   Dialog,
   Drawer,
   IconButton,
-  Link,
   MenuItem,
   Slider,
   Tab,
@@ -19,6 +18,7 @@ import {
   useTheme,
 } from '@mui/material';
 import { apiFetch, uploadAttachment } from '../../api/client';
+import { AuthorizedFileLink, AuthorizedImage } from '../common/AuthorizedAttachment';
 import {
   BUG_STATUS_LABELS,
   DOMAIN_STYLE,
@@ -39,6 +39,7 @@ import {
   TaskStatus,
   UserInfo,
 } from '../../types/models';
+import { formatIndentedCategoryLabel } from '../../utils/categoryTree';
 import { fmtLocalDateTime } from '../../utils/date';
 
 interface Props {
@@ -441,6 +442,23 @@ export const TaskDetailDrawer: React.FC<Props> = ({
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.2 }}>
             <TextField
               select
+              label="任务父子分类"
+              size="small"
+              disabled={!canEditInfo}
+              value={task.categoryId || ''}
+              onChange={(e) => patchTask({ categoryId: e.target.value || null })}
+              sx={{ gridColumn: '1 / -1' }}
+            >
+              <MenuItem value="">未分类</MenuItem>
+              {(project.categories || []).map((c) => (
+                <MenuItem key={c.id} value={c.id}>
+                  {formatIndentedCategoryLabel(c)}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            <TextField
+              select
               label="所属迭代"
               size="small"
               disabled={!canEditInfo}
@@ -721,17 +739,17 @@ export const TaskDetailDrawer: React.FC<Props> = ({
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             {task.attachments.map((att) =>
               att.isImage ? (
-                <Box
-                  component="img"
+                <AuthorizedImage
                   key={att.id}
-                  src={att.url}
-                  onClick={() => setLightboxUrl(att.url)}
+                  path={att.url}
+                  alt={att.originalName}
+                  onOpen={setLightboxUrl}
                   sx={{ width: 92, height: 64, objectFit: 'cover', borderRadius: 1.5, border: '1px solid #d3dbe5', cursor: 'zoom-in' }}
                 />
               ) : (
-                <Link key={att.id} href={att.url} target="_blank" rel="noreferrer" variant="caption">
+                <AuthorizedFileLink key={att.id} path={att.url} variant="caption">
                   📎 {att.originalName}
-                </Link>
+                </AuthorizedFileLink>
               ),
             )}
           </Box>
@@ -875,11 +893,11 @@ export const TaskDetailDrawer: React.FC<Props> = ({
                     <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap', mt: 0.8 }}>
                       {c.attachments.map((f) =>
                         f.isImage ? (
-                          <Box
-                            component="img"
+                          <AuthorizedImage
                             key={f.id}
-                            src={f.url}
-                            onClick={() => setLightboxUrl(f.url)}
+                            path={f.url}
+                            alt={f.originalName}
+                            onOpen={setLightboxUrl}
                             sx={{
                               maxWidth: 136,
                               maxHeight: 88,
@@ -890,11 +908,9 @@ export const TaskDetailDrawer: React.FC<Props> = ({
                             }}
                           />
                         ) : (
-                          <Link
+                          <AuthorizedFileLink
                             key={f.id}
-                            href={f.url}
-                            target="_blank"
-                            rel="noreferrer"
+                            path={f.url}
                             sx={{
                               px: 1,
                               py: 0.4,
@@ -906,7 +922,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
                             }}
                           >
                             📎 {f.originalName} ({Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
-                          </Link>
+                          </AuthorizedFileLink>
                         ),
                       )}
                     </Box>

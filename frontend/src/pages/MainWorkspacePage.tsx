@@ -30,6 +30,7 @@ import { AdminUsersDialog } from '../components/admin/AdminUsersDialog';
 import { LongSpanGantt } from '../components/gantt/LongSpanGantt';
 import { MobileDualGantt } from '../components/gantt/MobileDualGantt';
 import { BugTrackerBoard } from '../components/project/BugTrackerBoard';
+import { CategoryManagerDialog } from '../components/project/CategoryManagerDialog';
 import { HoursSummaryStrip } from '../components/project/HoursSummaryStrip';
 import { IterationSelector } from '../components/project/IterationSelector';
 import { ProjectMembersDialog } from '../components/project/ProjectMembersDialog';
@@ -54,6 +55,7 @@ import {
   TaskPriority,
   UserInfo,
 } from '../types/models';
+import { formatIndentedCategoryLabel } from '../utils/categoryTree';
 import { localTodayStr } from '../utils/date';
 
 type NavKey = 'inbox' | 'today' | 'next7days' | 'my' | 'history' | 'weekly' | `proj:${string}`;
@@ -77,6 +79,7 @@ export const MainWorkspacePage: React.FC = () => {
   }, [isMobile]);
 
   const [selectedIterationId, setSelectedIterationId] = useState<string>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [domainFilter, setDomainFilter] = useState<TaskDomain | 'ALL'>('ALL');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('ALL');
   const [reqFilter, setReqFilter] = useState<string>('ALL');
@@ -112,6 +115,7 @@ export const MainWorkspacePage: React.FC = () => {
   // Dialogs
   const [adminOpen, setAdminOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [catManagerOpen, setCatManagerOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -131,6 +135,7 @@ export const MainWorkspacePage: React.FC = () => {
   const [ntPhaseId, setNtPhaseId] = useState('');
   const [ntMilestoneId, setNtMilestoneId] = useState('');
   const [ntIterationId, setNtIterationId] = useState('');
+  const [ntCategoryId, setNtCategoryId] = useState('');
   const [ntReqId, setNtReqId] = useState('');
   const [ntAssigneeId, setNtAssigneeId] = useState('');
   const [ntPriority, setNtPriority] = useState<TaskPriority>('MEDIUM');
@@ -184,6 +189,7 @@ export const MainWorkspacePage: React.FC = () => {
         scope: 'project',
         projectId: activeProjectId,
         iterationId: selectedIterationId,
+        categoryId: categoryFilter,
         domain: domainFilter,
         assigneeId: assigneeFilter,
         requirementId: reqFilter,
@@ -247,6 +253,7 @@ export const MainWorkspacePage: React.FC = () => {
     nav,
     activeProjectId,
     selectedIterationId,
+    categoryFilter,
     domainFilter,
     assigneeFilter,
     reqFilter,
@@ -322,6 +329,7 @@ export const MainWorkspacePage: React.FC = () => {
     setSelectedTaskId(null);
     setSelectedTaskFallback(null);
     setSelectedIterationId('ALL');
+    setCategoryFilter('ALL');
     setDomainFilter('ALL');
     setAssigneeFilter('ALL');
     setReqFilter('ALL');
@@ -329,7 +337,7 @@ export const MainWorkspacePage: React.FC = () => {
     setReqKeyword('');
   };
 
-  const openNewTaskDialog = (presetReq?: RequirementInfo) => {
+  const openNewTaskDialog = (presetReq?: RequirementInfo, presetCategoryId?: string) => {
     setNtStart(localTodayStr());
     setNtEnd(localTodayStr(14));
     if (activeProject) {
@@ -346,10 +354,15 @@ export const MainWorkspacePage: React.FC = () => {
             ? selectedIterationId
             : activeProject.iterations[0]?.id || ''),
       );
+      setNtCategoryId(
+        presetCategoryId ??
+          (categoryFilter !== 'ALL' && categoryFilter !== 'UNASSIGNED' ? categoryFilter : ''),
+      );
       setNtReqId(presetReq?.id || '');
       setNtAssigneeId(user?.id || '');
     } else {
       setNtDomain('GENERAL');
+      setNtCategoryId('');
       setNtReqId('');
     }
     setNtTitle('');
@@ -392,6 +405,7 @@ export const MainWorkspacePage: React.FC = () => {
         body: JSON.stringify({
           projectId: activeProject ? activeProject.id : null,
           iterationId: activeProject ? ntIterationId || null : null,
+          categoryId: activeProject ? ntCategoryId || null : null,
           requirementId: activeProject ? ntReqId || null : null,
           phaseId: activeProject?.type === 'CONTRACT' ? ntPhaseId || null : null,
           milestoneId: activeProject?.type === 'NON_CONTRACT' ? ntMilestoneId || null : null,
@@ -822,6 +836,9 @@ export const MainWorkspacePage: React.FC = () => {
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
                     {activeProject && !isMobile && (
                       <>
+                        <Button size="small" variant="outlined" onClick={() => setCatManagerOpen(true)}>
+                          🗂 分类 ({(activeProject.categories || []).length})
+                        </Button>
                         <Button size="small" variant="outlined" onClick={() => setMembersOpen(true)}>
                           成员 ({activeProject.members.length})
                         </Button>
@@ -971,6 +988,23 @@ export const MainWorkspacePage: React.FC = () => {
                               onClick={() => setReqFilter('ALL')}
                             />
                           )}
+                          {activeProject && (activeProject.categories || []).length > 0 && (
+                            <TextField
+                              select
+                              size="small"
+                              value={categoryFilter}
+                              onChange={(e) => setCategoryFilter(e.target.value)}
+                              sx={{ minWidth: 150, '& .MuiSelect-select': { py: 0.4, fontSize: 12 } }}
+                            >
+                              <MenuItem value="ALL">🗂 全部分类</MenuItem>
+                              {(activeProject.categories || []).map((c) => (
+                                <MenuItem key={c.id} value={c.id}>
+                                  {formatIndentedCategoryLabel(c)}
+                                </MenuItem>
+                              ))}
+                              <MenuItem value="UNASSIGNED">未分类任务</MenuItem>
+                            </TextField>
+                          )}
                           <TextField
                             size="small"
                             placeholder="搜索任务/历史记录..."
@@ -994,7 +1028,10 @@ export const MainWorkspacePage: React.FC = () => {
                         </Box>
 
                         {isMobile && activeProject && (
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }}>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
+                            <Button size="small" variant="outlined" onClick={() => setCatManagerOpen(true)}>
+                              🗂 分类 ({(activeProject.categories || []).length})
+                            </Button>
                             <Button size="small" variant="outlined" onClick={() => setMembersOpen(true)}>
                               成员与角色 ({activeProject.members.length})
                             </Button>
@@ -1057,6 +1094,7 @@ export const MainWorkspacePage: React.FC = () => {
                     canDirectCloseBug={perms.canVerifyOrCloseBug}
                     onSelectTask={handleSelectTask}
                     onFilterRequirement={(rid) => setReqFilter(rid)}
+                    onFilterCategory={(cid) => setCategoryFilter(cid)}
                     onChanged={loadWorkspaceData}
                     onNotify={setToastMsg}
                   />
@@ -1163,6 +1201,22 @@ export const MainWorkspacePage: React.FC = () => {
 
       {/* Admin Users Approval & Invites Dialog */}
       <AdminUsersDialog open={adminOpen} onClose={() => setAdminOpen(false)} />
+
+      {/* Project Task Category Tree Manager Dialog */}
+      {activeProject && (
+        <CategoryManagerDialog
+          open={catManagerOpen}
+          project={activeProject}
+          tasks={allProjectTasks}
+          canManage={perms.canManageCategories}
+          canCreateTask={perms.creatableDomains.length > 0}
+          canDeleteCategory={perms.canDeleteCategory}
+          onClose={() => setCatManagerOpen(false)}
+          onChanged={loadWorkspaceData}
+          onCreateTaskInCategory={(catId) => openNewTaskDialog(undefined, catId)}
+          onNotify={setToastMsg}
+        />
+      )}
 
       {/* Project Members Multi-Role & Archive Dialog */}
       {activeProject && (
@@ -1271,6 +1325,21 @@ export const MainWorkspacePage: React.FC = () => {
                   {activeProject.iterations.map((it) => (
                     <MenuItem key={it.id} value={it.id}>
                       {it.name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+
+                <TextField
+                  select
+                  label="任务父子分类（选填）"
+                  size="small"
+                  value={ntCategoryId}
+                  onChange={(e) => setNtCategoryId(e.target.value)}
+                >
+                  <MenuItem value="">未分类</MenuItem>
+                  {(activeProject.categories || []).map((c) => (
+                    <MenuItem key={c.id} value={c.id}>
+                      {formatIndentedCategoryLabel(c)}
                     </MenuItem>
                   ))}
                 </TextField>

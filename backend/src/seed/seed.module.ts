@@ -183,9 +183,29 @@ export class SeedService implements OnApplicationBootstrap {
         },
       });
 
+      // Parent / Child Task Categories (2-level WBS tree for clean Gantt viewing)
+      const catVisitor = await this.prisma.taskCategory.create({
+        data: { projectId: p1.id, name: '访客通行与前期设计', color: '#1a73e8', sortOrder: 1, createdById: admin.id },
+      });
+      const catVisitorPrd = await this.prisma.taskCategory.create({
+        data: { projectId: p1.id, parentId: catVisitor.id, name: '产品调研与 UI 设计', color: '#7b1fa2', sortOrder: 1, createdById: lin.id },
+      });
+      const catWorkbench = await this.prisma.taskCategory.create({
+        data: { projectId: p1.id, name: '核心业务研发（前后端并行）', color: '#0b57d0', sortOrder: 2, createdById: admin.id },
+      });
+      const catWorkbenchBe = await this.prisma.taskCategory.create({
+        data: { projectId: p1.id, parentId: catWorkbench.id, name: '后端接口与权限引擎', color: '#007b83', sortOrder: 1, createdById: zhou.id },
+      });
+      const catWorkbenchFe = await this.prisma.taskCategory.create({
+        data: { projectId: p1.id, parentId: catWorkbench.id, name: '前端工作台与长周期甘特', color: '#1967d2', sortOrder: 2, createdById: admin.id },
+      });
+      const catDelivery = await this.prisma.taskCategory.create({
+        data: { projectId: p1.id, name: '全链路联调与交付验收', color: '#ea580c', sortOrder: 3, createdById: admin.id },
+      });
+
       const t1 = await this.prisma.task.create({
         data: {
-          projectId: p1.id, iterationId: it1.id, requirementId: r1.id, phaseId: ph1.id,
+          projectId: p1.id, iterationId: it1.id, requirementId: r1.id, phaseId: ph1.id, categoryId: catVisitorPrd.id,
           title: '园区业务调研与合同需求清单整理', domain: 'PRODUCT', priority: 'HIGH',
           status: 'DONE', progress: 100, startDate: toDateOnly('2026-02-02'), endDate: toDateOnly('2026-03-08'),
           estimatedHours: 48, actualHours: 45, assigneeId: lin.id, creatorId: admin.id,
@@ -194,7 +214,7 @@ export class SeedService implements OnApplicationBootstrap {
       });
       const t2 = await this.prisma.task.create({
         data: {
-          projectId: p1.id, iterationId: it1.id, requirementId: r1.id, phaseId: ph2.id,
+          projectId: p1.id, iterationId: it1.id, requirementId: r1.id, phaseId: ph2.id, categoryId: catVisitorPrd.id,
           title: 'Google M3 视觉规范与高保真原型评审', domain: 'UI', priority: 'HIGH',
           status: 'DONE', progress: 100, startDate: toDateOnly('2026-03-12'), endDate: toDateOnly('2026-04-14'),
           estimatedHours: 40, actualHours: 44, assigneeId: su.id, creatorId: admin.id,
@@ -203,7 +223,7 @@ export class SeedService implements OnApplicationBootstrap {
       });
       const tApi = await this.prisma.task.create({
         data: {
-          projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph3.id,
+          projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph3.id, categoryId: catWorkbenchBe.id,
           title: '后端接口契约设计与前后端接口评审', domain: 'BACKEND', priority: 'HIGH',
           status: 'DONE', progress: 100, startDate: toDateOnly('2026-08-03'), endDate: toDateOnly('2026-08-20'),
           estimatedHours: 24, actualHours: 24, assigneeId: zhou.id, creatorId: zhou.id,
@@ -212,7 +232,7 @@ export class SeedService implements OnApplicationBootstrap {
       });
       const tBe = await this.prisma.task.create({
         data: {
-          projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph3.id,
+          projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph3.id, categoryId: catWorkbenchBe.id,
           title: '后端 RBAC 权限引擎 & PostgreSQL 聚合接口（并行）', domain: 'BACKEND', priority: 'HIGH',
           status: 'IN_PROGRESS', progress: 80, startDate: toDateOnly('2026-08-21'), endDate: toDateOnly('2026-11-28'),
           estimatedHours: 88, actualHours: 96, assigneeId: zhou.id, creatorId: zhou.id,
@@ -220,7 +240,7 @@ export class SeedService implements OnApplicationBootstrap {
       });
       const tFe = await this.prisma.task.create({
         data: {
-          projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph3.id,
+          projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph3.id, categoryId: catWorkbenchFe.id,
           title: '前端任务清单 + 长跨度甘特开发（与后端同步并行）', domain: 'FRONTEND', priority: 'HIGH',
           status: 'IN_PROGRESS', progress: 75, startDate: toDateOnly('2026-08-21'), endDate: toDateOnly('2026-12-18'),
           estimatedHours: 104, actualHours: 78, assigneeId: admin.id, creatorId: admin.id,
@@ -235,7 +255,7 @@ export class SeedService implements OnApplicationBootstrap {
       });
       const tInt = await this.prisma.task.create({
         data: {
-          projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph4.id,
+          projectId: p1.id, iterationId: it2.id, requirementId: r2.id, phaseId: ph4.id, categoryId: catDelivery.id,
           title: '前后端全链路联调与集成验收（双端共管）', domain: 'INTEGRATION', priority: 'HIGH',
           status: 'IN_PROGRESS', progress: 45, startDate: toDateOnly('2026-10-20'), endDate: toDateOnly('2026-12-20'),
           estimatedHours: 56, actualHours: 26, assigneeId: admin.id, creatorId: admin.id,
@@ -243,7 +263,7 @@ export class SeedService implements OnApplicationBootstrap {
       });
       const tDeploy = await this.prisma.task.create({
         data: {
-          projectId: p1.id, iterationId: it3.id, requirementId: r3.id, phaseId: ph5.id,
+          projectId: p1.id, iterationId: it3.id, requirementId: r3.id, phaseId: ph5.id, categoryId: catDelivery.id,
           title: 'Docker Compose 持久化交付与终验归档', domain: 'GENERAL', priority: 'MEDIUM',
           status: 'TODO', progress: 0, startDate: toDateOnly('2026-12-15'), endDate: toDateOnly('2026-12-28'),
           estimatedHours: 24, actualHours: 0, assigneeId: zhao.id, creatorId: admin.id,

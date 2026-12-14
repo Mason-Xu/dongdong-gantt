@@ -13,6 +13,8 @@ import {
   MenuItem,
   Paper,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from '@mui/material';
 import { apiFetch } from '../../api/client';
@@ -24,6 +26,7 @@ import {
   ProjectPhaseInfo,
   TaskInfo,
 } from '../../types/models';
+import { aggregateCategorySubtree } from '../../utils/categoryTree';
 import { localTodayStr } from '../../utils/date';
 
 interface Props {
@@ -36,6 +39,7 @@ interface Props {
   canDirectCloseBug: (t: TaskInfo) => boolean;
   onSelectTask: (t: TaskInfo) => void;
   onFilterRequirement?: (reqId: string) => void;
+  onFilterCategory?: (catId: string) => void;
   onChanged: () => void;
   onNotify: (msg: string) => void;
 }
@@ -56,10 +60,13 @@ export const TaskListBoard: React.FC<Props> = ({
   canDirectCloseBug,
   onSelectTask,
   onFilterRequirement,
+  onFilterCategory,
   onChanged,
   onNotify,
 }) => {
   const [showCompletedHistory, setShowCompletedHistory] = useState(true);
+  const [listGroupMode, setListGroupMode] = useState<'default' | 'category'>('default');
+  const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
 
   // Phase edit modal
   const [editingPhase, setEditingPhase] = useState<ProjectPhaseInfo | null>(null);
@@ -183,6 +190,27 @@ export const TaskListBoard: React.FC<Props> = ({
                 fontSize: 10.5,
                 bgcolor: '#e8def8',
                 color: '#1d192b',
+                flexShrink: 0,
+              }}
+            />
+          )}
+
+          {t.category && (
+            <Chip
+              size="small"
+              label={`🗂 ${t.category.name}`}
+              onClick={(e) => {
+                if (onFilterCategory) {
+                  e.stopPropagation();
+                  onFilterCategory(t.category!.id);
+                }
+              }}
+              sx={{
+                height: 20,
+                fontSize: 10.5,
+                bgcolor: t.category.color ? `${t.category.color}18` : '#eef3fd',
+                color: t.category.color || '#0b57d0',
+                border: `1px solid ${t.category.color ? `${t.category.color}55` : '#c8daf8'}`,
                 flexShrink: 0,
               }}
             />
@@ -352,8 +380,94 @@ export const TaskListBoard: React.FC<Props> = ({
     }
   };
 
+  const categories = project?.categories || [];
+  const showCategoryTreeMode = Boolean(project && categories.length > 0 && listGroupMode === 'category');
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {/* Group Mode Switch when Project has Categories */}
+      {project && categories.length > 0 && (
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={listGroupMode}
+            onChange={(_, v) => v && setListGroupMode(v)}
+            sx={{ bgcolor: '#fff', '& .MuiToggleButton-root': { py: 0.3, px: 1.2, fontSize: 12 } }}
+          >
+            <ToggleButton value="default">
+              {project.type === 'CONTRACT' ? '按合同 5 阶段分组' : '按里程碑与清单'}
+            </ToggleButton>
+            <ToggleButton value="category">🗂 按父子分类树分组 ({categories.length})</ToggleButton>
+          </ToggleButtonGroup>
+        </Box>
+      )}
+
+      {/* Category Tree Grouped View */}
+      {showCategoryTreeMode && project && (
+        <>
+          {categories.map((cat) => {
+            const agg = aggregateCategorySubtree(categories, tasks, cat.id);
+            const folded = Boolean(collapsedCats[cat.id]);
+            const accent = cat.color || '#1a73e8';
+            return (
+              <Paper
+                key={cat.id}
+                sx={{
+                  ml: `${(cat.depth - 1) * 18}px`,
+                  border: '1px solid',
+                  borderColor: cat.depth === 1 ? '#c8daf8' : 'divider',
+                  overflow: 'hidden',
+                }}
+              >
+                <Box
+                  onClick={() => setCollapsedCats((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
+                  sx={{
+                    px: 2,
+                    py: 1,
+                    bgcolor: cat.depth === 1 ? '#eaf1fb' : '#f6f9fe',
+                    borderBottom: !folded && agg.directTasks.length > 0 ? '1px solid' : 'none',
+                    borderColor: 'divider',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 1,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.9 }}>
+                    <Typography variant="caption" color="primary.main" fontWeight={700}>
+                      {folded ? '▸' : '▾'}
+                    </Typography>
+                    <Box sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: accent }} />
+                    <Typography variant="subtitle2" fontWeight={700}>
+                      {cat.depth > 1 ? '└─ ' : ''}
+                      {cat.name}
+                    </Typography>
+                    <Chip size="small" label={`${cat.depth}级`} sx={{ height: 18, fontSize: 10, bgcolor: '#fff' }} />
+                  </Box>
+                  <Typography variant="caption" color="text.secondary" className="tnum">
+                    含子分类共 {agg.subtreeTasks.length} 项 · 进度 {agg.avgProg}% · 估 {agg.est}h / 实 {agg.act}h
+                  </Typography>
+                </Box>
+                {!folded && agg.directTasks.length > 0 && agg.directTasks.map(renderTaskRow)}
+              </Paper>
+            );
+          })}
+          {tasks.some((t) => !t.categoryId) && (
+            <Paper sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
+              <Box sx={{ px: 2, py: 1, bgcolor: '#f0f4f9', borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Typography variant="subtitle2" fontWeight={700}>
+                  未分类任务 ({tasks.filter((t) => !t.categoryId).length})
+                </Typography>
+              </Box>
+              {tasks.filter((t) => !t.categoryId).map(renderTaskRow)}
+            </Paper>
+          )}
+        </>
+      )}
+
       {/* Smart View (no single project) */}
       {!project && !isHistoryView && (
         <Paper sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
@@ -382,7 +496,7 @@ export const TaskListBoard: React.FC<Props> = ({
       )}
 
       {/* Contract Project: 5 Standard Phases */}
-      {project && project.type === 'CONTRACT' && (
+      {project && !showCategoryTreeMode && project.type === 'CONTRACT' && (
         <>
           {project.phases.map((ph) => {
             const phTasks = tasks.filter((t) => t.phaseId === ph.id);
@@ -468,7 +582,7 @@ export const TaskListBoard: React.FC<Props> = ({
       )}
 
       {/* Non-Contract Project: Milestones + Task Time Nodes */}
-      {project && project.type === 'NON_CONTRACT' && (
+      {project && !showCategoryTreeMode && project.type === 'NON_CONTRACT' && (
         <>
           <Paper sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
             <Box
@@ -559,7 +673,7 @@ export const TaskListBoard: React.FC<Props> = ({
       )}
 
       {/* Collapsible Historical Completed Tasks Archive */}
-      {(!project || project.type === 'NON_CONTRACT') && completedTasks.length > 0 && (
+      {(!project || (!showCategoryTreeMode && project.type === 'NON_CONTRACT')) && completedTasks.length > 0 && (
         <Paper sx={{ border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
           <Box
             onClick={() => setShowCompletedHistory((s) => !s)}

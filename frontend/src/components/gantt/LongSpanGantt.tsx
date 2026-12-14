@@ -17,10 +17,12 @@ import {
   TaskDomain,
   TaskInfo,
 } from '../../types/models';
+import { aggregateCategorySubtree } from '../../utils/categoryTree';
 import { localTodayStr } from '../../utils/date';
 
 type ZoomMode = 'day' | 'week' | 'month' | 'quarter' | 'fit';
-type GroupByMode = 'phase' | 'iteration' | 'requirement';
+type GroupByMode = 'category' | 'phase' | 'iteration' | 'requirement';
+type CatExpandPreset = 'l1' | 'cats' | 'all';
 
 interface Props {
   project: ProjectInfo;
@@ -59,14 +61,36 @@ export const LongSpanGantt: React.FC<Props> = ({
   onChanged,
   onNotify,
 }) => {
+  const categories = project.categories || [];
+  const hasCategories = categories.length > 0;
+
   const [zoom, setZoom] = useState<ZoomMode>('month');
-  const [groupBy, setGroupBy] = useState<GroupByMode>('phase');
+  const [groupBy, setGroupBy] = useState<GroupByMode>(() => (hasCategories ? 'category' : 'phase'));
+  // For phase/iteration/requirement folding
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // For category tree 3-tier folding: default 'cats' -> show all category names, fold leaf tasks!
+  const [catPreset, setCatPreset] = useState<CatExpandPreset>('cats');
+  const [catCollapsedChildren, setCatCollapsedChildren] = useState<Record<string, boolean>>({});
+  const [catExpandedTasks, setCatExpandedTasks] = useState<Record<string, boolean>>({});
+
   const [viewportWidth, setViewportWidth] = useState<number>(1040);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const ganttRef = useRef<HTMLDivElement | null>(null);
   const didDragRef = useRef(false);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const lastProjIdRef = useRef<string>(project.id);
+
+  // When switching projects or first adding categories to a project, prioritize category view cleanly
+  useEffect(() => {
+    if (lastProjIdRef.current !== project.id) {
+      lastProjIdRef.current = project.id;
+      setGroupBy(hasCategories ? 'category' : 'phase');
+      setCatPreset('cats');
+      setCatCollapsedChildren({});
+      setCatExpandedTasks({});
+      setCollapsed({});
+    }
+  }, [project.id, hasCategories]);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -91,6 +115,28 @@ export const LongSpanGantt: React.FC<Props> = ({
     };
   }, []);
 
+  const applyCatPreset = (preset: CatExpandPreset) => {
+    setCatPreset(preset);
+    if (preset === 'l1') {
+      const nextChildFold: Record<string, boolean> = {};
+      categories.forEach((c) => {
+        nextChildFold[c.id] = true;
+      });
+      setCatCollapsedChildren(nextChildFold);
+      setCatExpandedTasks({});
+    } else if (preset === 'cats') {
+      setCatCollapsedChildren({});
+      setCatExpandedTasks({});
+    } else {
+      setCatCollapsedChildren({});
+      const nextTasksOpen: Record<string, boolean> = { uncat: true };
+      categories.forEach((c) => {
+        nextTasksOpen[c.id] = true;
+      });
+      setCatExpandedTasks(nextTasksOpen);
+    }
+  };
+
   const todayStr = localTodayStr();
   const scheduledTasks = useMemo(
     () => tasks.filter((t) => Boolean(t.startDate && t.endDate)),
@@ -112,7 +158,7 @@ export const LongSpanGantt: React.FC<Props> = ({
     const origin = fmtD(padStart);
     const days = Math.max(14, diffDays(origin, fmtD(padEnd)) + 1);
 
-    const availW = Math.max(540, viewportWidth - 290);
+    const availW = Math.max(540, viewportWidth - 310);
     let px = 4.2;
     if (zoom === 'day') px = 28;
     else if (zoom === 'week') px = 11;
@@ -182,23 +228,31 @@ export const LongSpanGantt: React.FC<Props> = ({
     return { originStr: origin, pxPerDay: px, totalW: width, topCells: top, botCells: bot, vlines: lines };
   }, [project.startDate, project.endDate, scheduledTasks, zoom, todayStr, viewportWidth]);
 
-  // Build hierarchical rows based on selected grouping dimension (Phase / Iteration / Requirement)
+  type GanttRow =
+    | {
+        kind: 'group';
+        id: string;
+        label: string;
+        badge?: string;
+        depth: number;
+        color?: string | null;
+        start?: string;
+        end?: string;
+        isMilestone?: boolean;
+        milestoneDate?: string;
+        isCategory?: boolean;
+        hasSubcats?: boolean;
+        isExpanded?: boolean;
+        avgProg: number;
+        count: number;
+        est: number;
+        act: number;
+      }
+    | { kind: 'task'; data: TaskInfo; depth: number };
+
+  // Build hierarchical rows based on selected grouping dimension
   const rows = useMemo(() => {
-    const out: Array<
-      | {
-          kind: 'group';
-          id: string;
-          label: string;
-          badge?: string;
-          start?: string;
-          end?: string;
-          isMilestone?: boolean;
-          milestoneDate?: string;
-          avgProg: number;
-          count: number;
-        }
-      | { kind: 'task'; data: TaskInfo }
-    > = [];
+    const out: GanttRow[] = [];
 
     const pushGroup = (
       id: string,
@@ -209,19 +263,113 @@ export const LongSpanGantt: React.FC<Props> = ({
       const avgProg = groupTasks.length
         ? Math.round(groupTasks.reduce((s, t) => s + t.progress, 0) / groupTasks.length)
         : 0;
+      const est = +groupTasks.reduce((s, t) => s + t.estimatedHours, 0).toFixed(1);
+      const act = +groupTasks.reduce((s, t) => s + t.actualHours, 0).toFixed(1);
       let s = opts.start;
       let e = opts.end;
       if ((!s || !e) && groupTasks.length > 0) {
         s = groupTasks.reduce((acc, t) => (!acc || (t.startDate && t.startDate < acc) ? t.startDate! : acc), '');
         e = groupTasks.reduce((acc, t) => (!acc || (t.endDate && t.endDate > acc) ? t.endDate! : acc), '');
       }
-      out.push({ kind: 'group', id, label, avgProg, count: groupTasks.length, ...opts, start: s, end: e });
-      if (!collapsed[id]) {
-        groupTasks.forEach((t) => out.push({ kind: 'task', data: t }));
+      const isExpanded = !collapsed[id];
+      out.push({
+        kind: 'group',
+        id,
+        label,
+        depth: 1,
+        avgProg,
+        count: groupTasks.length,
+        est,
+        act,
+        isExpanded,
+        ...opts,
+        start: s,
+        end: e,
+      });
+      if (isExpanded) {
+        groupTasks.forEach((t) => out.push({ kind: 'task', data: t, depth: 1 }));
       }
     };
 
-    if (groupBy === 'phase') {
+    if (groupBy === 'category') {
+      const byParent = new Map<string | null, typeof categories>();
+      for (const c of categories) {
+        const pid = c.parentId || null;
+        const list = byParent.get(pid) ?? [];
+        list.push(c);
+        byParent.set(pid, list);
+      }
+
+      const walkCat = (parentId: string | null) => {
+        const siblings = byParent.get(parentId) ?? [];
+        for (const c of siblings) {
+          const subcats = byParent.get(c.id) ?? [];
+          const agg = aggregateCategorySubtree(categories, scheduledTasks, c.id);
+          const childrenOpen = !catCollapsedChildren[c.id];
+          const tasksOpen = Boolean(catExpandedTasks[c.id]);
+          const isExpanded = subcats.length > 0 ? childrenOpen || tasksOpen : tasksOpen;
+
+          out.push({
+            kind: 'group',
+            id: c.id,
+            label: c.name,
+            depth: c.depth,
+            color: c.color,
+            start: agg.minStart,
+            end: agg.maxEnd,
+            isCategory: true,
+            hasSubcats: subcats.length > 0,
+            isExpanded,
+            avgProg: agg.avgProg,
+            count: agg.subtreeTasks.length,
+            est: agg.est,
+            act: agg.act,
+          });
+
+          // Show direct tasks of this category when expanded
+          if (tasksOpen) {
+            for (const t of agg.directTasks) {
+              out.push({ kind: 'task', data: t, depth: c.depth });
+            }
+          }
+          // Show child subcategories unless folded by L1 mode / user toggle
+          if (childrenOpen && subcats.length > 0) {
+            walkCat(c.id);
+          }
+        }
+      };
+
+      walkCat(null);
+
+      const uncatTasks = scheduledTasks.filter((t) => !t.categoryId);
+      if (uncatTasks.length > 0) {
+        const avgProg = Math.round(uncatTasks.reduce((s, t) => s + t.progress, 0) / uncatTasks.length);
+        const est = +uncatTasks.reduce((s, t) => s + t.estimatedHours, 0).toFixed(1);
+        const act = +uncatTasks.reduce((s, t) => s + t.actualHours, 0).toFixed(1);
+        const s = uncatTasks.reduce((acc, t) => (!acc || t.startDate! < acc ? t.startDate! : acc), '');
+        const e = uncatTasks.reduce((acc, t) => (!acc || t.endDate! > acc ? t.endDate! : acc), '');
+        const openUncat = Boolean(catExpandedTasks.uncat);
+        out.push({
+          kind: 'group',
+          id: 'uncat',
+          label: '未分类任务',
+          depth: 1,
+          color: '#5f6368',
+          start: s,
+          end: e,
+          isCategory: true,
+          hasSubcats: false,
+          isExpanded: openUncat,
+          avgProg,
+          count: uncatTasks.length,
+          est,
+          act,
+        });
+        if (openUncat) {
+          uncatTasks.forEach((t) => out.push({ kind: 'task', data: t, depth: 1 }));
+        }
+      }
+    } else if (groupBy === 'phase') {
       if (project.type === 'CONTRACT') {
         project.phases.forEach((ph) => {
           const list = scheduledTasks.filter((t) => t.phaseId === ph.id);
@@ -254,7 +402,35 @@ export const LongSpanGantt: React.FC<Props> = ({
     }
 
     return out;
-  }, [groupBy, project, scheduledTasks, requirements, collapsed]);
+  }, [groupBy, project, categories, scheduledTasks, requirements, collapsed, catCollapsedChildren, catExpandedTasks]);
+
+  const toggleGroupRow = (r: Extract<GanttRow, { kind: 'group' }>) => {
+    if (!r.isCategory) {
+      setCollapsed((prev) => ({ ...prev, [r.id]: !prev[r.id] }));
+      return;
+    }
+    if (r.hasSubcats) {
+      const childFolded = Boolean(catCollapsedChildren[r.id]);
+      const tasksOpen = Boolean(catExpandedTasks[r.id]);
+      if (childFolded) {
+        // Expand subcategories first
+        setCatCollapsedChildren((prev) => ({ ...prev, [r.id]: false }));
+      } else if (!tasksOpen) {
+        // Already showing subcategories -> toggle direct tasks or collapse subcategories if no direct tasks
+        const hasDirect = scheduledTasks.some((t) => t.categoryId === r.id);
+        if (hasDirect) {
+          setCatExpandedTasks((prev) => ({ ...prev, [r.id]: true }));
+        } else {
+          setCatCollapsedChildren((prev) => ({ ...prev, [r.id]: true }));
+        }
+      } else {
+        setCatExpandedTasks((prev) => ({ ...prev, [r.id]: false }));
+        setCatCollapsedChildren((prev) => ({ ...prev, [r.id]: true }));
+      }
+    } else {
+      setCatExpandedTasks((prev) => ({ ...prev, [r.id]: !prev[r.id] }));
+    }
+  };
 
   const rowIndexMap = useMemo(() => {
     const m: Record<string, number> = {};
@@ -270,7 +446,7 @@ export const LongSpanGantt: React.FC<Props> = ({
     if (!dateStr || !viewportRef.current) return;
     const x = diffDays(originStr, dateStr) * pxPerDay;
     viewportRef.current.scrollTo({
-      left: Math.max(0, x - (viewportRef.current.clientWidth - 280) * 0.28),
+      left: Math.max(0, x - (viewportRef.current.clientWidth - 300) * 0.28),
       behavior: 'smooth',
     });
   };
@@ -352,8 +528,11 @@ export const LongSpanGantt: React.FC<Props> = ({
     window.addEventListener('mouseup', onUp);
   };
 
-  const allGroupIds = rows.filter((r) => r.kind === 'group').map((r) => (r as any).id as string);
-  const allFolded = allGroupIds.length > 0 && allGroupIds.every((id) => collapsed[id]);
+  const allNonCatGroupIds = rows
+    .filter((r): r is Extract<GanttRow, { kind: 'group' }> => r.kind === 'group' && !r.isCategory)
+    .map((r) => r.id);
+  const allNonCatFolded =
+    allNonCatGroupIds.length > 0 && allNonCatGroupIds.every((id) => collapsed[id]);
 
   return (
     <Paper
@@ -397,7 +576,7 @@ export const LongSpanGantt: React.FC<Props> = ({
             <ToggleButton value="week">周</ToggleButton>
             <ToggleButton value="month">月</ToggleButton>
             <ToggleButton value="quarter">季</ToggleButton>
-            <ToggleButton value="fit">全览(一屏看全貌)</ToggleButton>
+            <ToggleButton value="fit">全览</ToggleButton>
           </ToggleButtonGroup>
 
           <ToggleButtonGroup
@@ -407,6 +586,7 @@ export const LongSpanGantt: React.FC<Props> = ({
             onChange={(_, v) => v && setGroupBy(v)}
             sx={{ bgcolor: '#fff', '& .MuiToggleButton-root': { py: 0.3, px: 1.1, fontSize: 12 } }}
           >
+            <ToggleButton value="category">🗂 按任务分类</ToggleButton>
             <ToggleButton value="phase">
               {project.type === 'CONTRACT' ? '按合同5阶段' : '按里程碑'}
             </ToggleButton>
@@ -414,23 +594,38 @@ export const LongSpanGantt: React.FC<Props> = ({
             <ToggleButton value="requirement">按业务需求</ToggleButton>
           </ToggleButtonGroup>
 
+          {groupBy === 'category' ? (
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={catPreset}
+              onChange={(_, v) => v && applyCatPreset(v)}
+              sx={{ bgcolor: '#fff', '& .MuiToggleButton-root': { py: 0.3, px: 1, fontSize: 11.5 } }}
+            >
+              <ToggleButton value="l1">仅一级分类</ToggleButton>
+              <ToggleButton value="cats">优先看分类</ToggleButton>
+              <ToggleButton value="all">展开全部任务</ToggleButton>
+            </ToggleButtonGroup>
+          ) : (
+            <Button
+              size="small"
+              variant="outlined"
+              sx={{ bgcolor: '#fff', fontSize: 12 }}
+              onClick={() => {
+                if (allNonCatFolded) setCollapsed({});
+                else {
+                  const next: Record<string, boolean> = {};
+                  allNonCatGroupIds.forEach((id) => (next[id] = true));
+                  setCollapsed(next);
+                }
+              }}
+            >
+              {allNonCatFolded ? '展开全部任务' : '仅看分组总览'}
+            </Button>
+          )}
+
           <Button size="small" variant="outlined" sx={{ bgcolor: '#fff', fontSize: 12 }} onClick={() => focusDate(todayStr)}>
             定位今日
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            sx={{ bgcolor: '#fff', fontSize: 12 }}
-            onClick={() => {
-              if (allFolded) setCollapsed({});
-              else {
-                const next: Record<string, boolean> = {};
-                allGroupIds.forEach((id) => (next[id] = true));
-                setCollapsed(next);
-              }
-            }}
-          >
-            {allFolded ? '展开全部任务' : '仅看分组总览'}
           </Button>
           <Button size="small" variant="outlined" sx={{ bgcolor: '#fff', fontSize: 12 }} onClick={handleExportPng}>
             导出 PNG
@@ -449,7 +644,7 @@ export const LongSpanGantt: React.FC<Props> = ({
         {/* Left Sticky Hierarchy Tree */}
         <Box
           sx={{
-            width: 280,
+            width: 300,
             flexShrink: 0,
             borderRight: '1px solid',
             borderColor: 'divider',
@@ -479,47 +674,74 @@ export const LongSpanGantt: React.FC<Props> = ({
               zIndex: 7,
             }}
           >
-            <span>分组 / 任务（点击自动定位）</span>
+            <span>{groupBy === 'category' ? '任务分类 / 明细（点击展开）' : '分组 / 任务（点击自动定位）'}</span>
             <span>估/实</span>
           </Box>
 
           {rows.map((r) => {
             if (r.kind === 'group') {
-              const folded = Boolean(collapsed[r.id]);
+              const indentPl = 1.2 + (r.depth - 1) * 2.0;
+              const isRootCat = r.isCategory && r.depth === 1;
               return (
                 <Box
                   key={`g-${r.id}`}
-                  onClick={() => focusDate(r.start || r.milestoneDate)}
+                  onClick={() => {
+                    if (r.isCategory) toggleGroupRow(r);
+                    focusDate(r.start || r.milestoneDate);
+                  }}
                   sx={{
                     height: 38,
-                    px: 1.2,
+                    pl: indentPl,
+                    pr: 1.2,
                     display: 'flex',
                     alignItems: 'center',
                     gap: 0.7,
-                    bgcolor: '#f3f7fe',
-                    borderBottom: '1px solid #eef2f6',
-                    fontWeight: 700,
-                    fontSize: 12.5,
+                    bgcolor: isRootCat ? '#eaf1fb' : r.isCategory ? '#f6f9fe' : '#f3f7fe',
+                    borderBottom: '1px solid #e6edf7',
+                    fontWeight: isRootCat ? 700 : 600,
+                    fontSize: isRootCat ? 13 : 12.5,
                     color: '#041e49',
                     cursor: 'pointer',
+                    '&:hover': { bgcolor: isRootCat ? '#dde9fb' : '#edf4fe' },
                   }}
                 >
                   <Box
                     component="span"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setCollapsed((prev) => ({ ...prev, [r.id]: !prev[r.id] }));
+                      toggleGroupRow(r);
                     }}
-                    sx={{ width: 18, textAlign: 'center', cursor: 'pointer' }}
+                    sx={{ width: 16, textAlign: 'center', cursor: 'pointer', color: 'primary.main', flexShrink: 0 }}
                   >
-                    {folded ? '▸' : '▾'}
+                    {r.isExpanded ? '▾' : '▸'}
                   </Box>
-                  <Typography variant="body2" fontWeight={700} noWrap sx={{ flex: 1, fontSize: 12.5 }}>
+                  {r.isCategory && (
+                    <Box
+                      component="span"
+                      sx={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        bgcolor: r.color || '#1a73e8',
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                  <Typography
+                    variant="body2"
+                    fontWeight={isRootCat ? 700 : 600}
+                    noWrap
+                    title={`${r.label}（${r.count}项，${r.avgProg}%）`}
+                    sx={{ flex: 1, fontSize: isRootCat ? 13 : 12.5 }}
+                  >
                     {r.isMilestone ? '◆ ' : r.badge ? `${r.badge}. ` : ''}
                     {r.label}
                   </Typography>
-                  <Typography variant="caption" className="tnum" sx={{ color: 'primary.main', fontWeight: 700 }}>
-                    {r.avgProg}%
+                  <Typography variant="caption" className="tnum" sx={{ color: 'text.secondary', fontSize: 10.5, flexShrink: 0 }}>
+                    ({r.count})
+                  </Typography>
+                  <Typography variant="caption" className="tnum" sx={{ color: 'primary.main', fontWeight: 700, fontSize: 11, flexShrink: 0 }}>
+                    {r.est}/{r.act}h
                   </Typography>
                 </Box>
               );
@@ -528,6 +750,7 @@ export const LongSpanGantt: React.FC<Props> = ({
             const t = r.data;
             const dom = DOMAIN_STYLE[t.domain] || DOMAIN_STYLE.GENERAL;
             const over = t.actualHours > t.estimatedHours && t.estimatedHours > 0;
+            const taskPl = 2.6 + (r.depth - 1) * 1.8;
             return (
               <Box
                 key={t.id}
@@ -537,8 +760,8 @@ export const LongSpanGantt: React.FC<Props> = ({
                 }}
                 sx={{
                   height: 38,
-                  px: 1.2,
-                  pl: 2.6,
+                  pr: 1.2,
+                  pl: taskPl,
                   display: 'flex',
                   alignItems: 'center',
                   gap: 0.8,
@@ -563,7 +786,7 @@ export const LongSpanGantt: React.FC<Props> = ({
                 >
                   {t.kind === 'BUG' ? '🐞' : dom.label[0]}
                 </Box>
-                <Typography variant="body2" noWrap sx={{ flex: 1, fontSize: 12.5 }}>
+                <Typography variant="body2" noWrap sx={{ flex: 1, fontSize: 12 }}>
                   {t.title}
                 </Typography>
                 <Typography
@@ -720,7 +943,6 @@ export const LongSpanGantt: React.FC<Props> = ({
                   }
 
                   if (dep.type === 'FF') {
-                    // Finish-to-Finish: connect predecessor END -> successor END via right-hand rail
                     const x1 = (diffDays(originStr, src.endDate) + 1) * pxPerDay;
                     const x2 = (diffDays(originStr, t.endDate) + 1) * pxPerDay;
                     const railX = Math.min(totalW - 4, Math.max(x1, x2) + 12);
@@ -788,31 +1010,93 @@ export const LongSpanGantt: React.FC<Props> = ({
                 }
 
                 const gx = r.start ? diffDays(originStr, r.start) * pxPerDay : 0;
-                const gw = r.start && r.end ? Math.max(12, (diffDays(r.start, r.end) + 1) * pxPerDay) : 0;
+                const gw = r.start && r.end ? Math.max(14, (diffDays(r.start, r.end) + 1) * pxPerDay) : 0;
+                const accent = r.color || '#0b57d0';
+                const isRootCat = r.isCategory && r.depth === 1;
+                const barLabel = `${r.label} · ${r.avgProg}% (${r.count}项 · 估${r.est}/实${r.act}h)`;
+                const narrowGroup = gw < 150;
+
                 return (
-                  <Box key={`gr-${r.id}`} sx={{ height: 38, borderBottom: '1px solid #f1f4f8', position: 'relative', bgcolor: '#fafcff' }}>
+                  <Box
+                    key={`gr-${r.id}`}
+                    sx={{
+                      height: 38,
+                      borderBottom: '1px solid #e6edf7',
+                      position: 'relative',
+                      bgcolor: isRootCat ? '#f5f9ff' : '#fafcff',
+                    }}
+                  >
                     {gw > 0 && (
-                      <Box
-                        sx={{
-                          position: 'absolute',
-                          left: gx,
-                          width: gw,
-                          top: 10,
-                          height: 18,
-                          bgcolor: '#c2e7ff',
-                          border: '1.5px solid #0b57d0',
-                          borderRadius: 1.5,
-                          overflow: 'hidden',
-                          display: 'flex',
-                          alignItems: 'center',
-                          zIndex: 2,
-                        }}
-                      >
-                        <Box sx={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${r.avgProg}%`, bgcolor: 'rgba(26,115,232,0.22)' }} />
-                        <Typography sx={{ position: 'relative', px: 1, fontSize: 11, fontWeight: 700, color: '#041e49', whiteSpace: 'nowrap' }}>
-                          {gw > 100 ? `${r.label} · ${r.avgProg}% (${r.count}项)` : `${r.avgProg}%`}
-                        </Typography>
-                      </Box>
+                      <>
+                        <Tooltip
+                          arrow
+                          title={`${r.label} | ${r.start} ~ ${r.end} | 共 ${r.count} 项任务 | 进度 ${r.avgProg}% | 预计 ${r.est}h / 实际 ${r.act}h（点击展开/折叠）`}
+                        >
+                          <Box
+                            onClick={() => toggleGroupRow(r)}
+                            sx={{
+                              position: 'absolute',
+                              left: gx,
+                              width: gw,
+                              top: isRootCat ? 8 : 10,
+                              height: isRootCat ? 22 : 18,
+                              bgcolor: isRootCat ? `${accent}26` : '#d3e3fd',
+                              border: `${isRootCat ? '2px' : '1.5px'} solid ${accent}`,
+                              borderRadius: 1.5,
+                              overflow: 'hidden',
+                              display: 'flex',
+                              alignItems: 'center',
+                              cursor: 'pointer',
+                              zIndex: 2,
+                            }}
+                          >
+                            <Box
+                              sx={{
+                                position: 'absolute',
+                                left: 0,
+                                top: 0,
+                                bottom: 0,
+                                width: `${r.avgProg}%`,
+                                bgcolor: isRootCat ? `${accent}42` : `${accent}30`,
+                              }}
+                            />
+                            {!narrowGroup && (
+                              <Typography
+                                sx={{
+                                  position: 'relative',
+                                  px: 1,
+                                  fontSize: isRootCat ? 11.5 : 11,
+                                  fontWeight: 700,
+                                  color: '#041e49',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                              >
+                                {barLabel}
+                              </Typography>
+                            )}
+                          </Box>
+                        </Tooltip>
+                        {narrowGroup && (
+                          <Box
+                            onClick={() => toggleGroupRow(r)}
+                            sx={{
+                              position: 'absolute',
+                              left: gx + gw + 6,
+                              top: 10,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: '#041e49',
+                              whiteSpace: 'nowrap',
+                              cursor: 'pointer',
+                              zIndex: 3,
+                            }}
+                          >
+                            {barLabel}
+                          </Box>
+                        )}
+                      </>
                     )}
                   </Box>
                 );

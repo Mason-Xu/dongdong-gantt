@@ -35,12 +35,19 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import { Response } from 'express';
 import { CurrentUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
+import {
+  assertValidCategoryParent,
+  buildCategoryFullPath,
+  collectDescendantIds,
+  orderCategoriesPreOrder,
+} from '../common/categories/category-tree.util';
 import { PermissionService, ProjectPermContext } from '../common/permissions/permission.service';
 import {
   fmtDateOnly,
@@ -203,6 +210,28 @@ export class UpsertIterationDto {
   status?: IterationStatus;
 }
 
+export class UpsertCategoryDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  parentId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^#[0-9a-fA-F]{6}$/, { message: '色标需为 6 位十六进制颜色，例如 #1a73e8' })
+  color?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  sortOrder?: number;
+}
+
 @Injectable()
 export class ProjectsService {
   constructor(
@@ -236,6 +265,7 @@ export class ProjectsService {
       iterationId?: string | null;
       phaseId?: string | null;
       milestoneId?: string | null;
+      categoryId?: string | null;
       requirementId?: string | null;
       relatedTaskId?: string | null;
       selfTaskId?: string;
@@ -265,6 +295,14 @@ export class ProjectsService {
         select: { id: true },
       });
       if (!ms) throw new BadRequestException('指定的项目里程碑不存在或不属于当前项目');
+    }
+
+    if (refs.categoryId) {
+      const cat = await this.prisma.taskCategory.findFirst({
+        where: { id: refs.categoryId, projectId },
+        select: { id: true },
+      });
+      if (!cat) throw new BadRequestException('指定的任务分类不存在或不属于当前项目');
     }
 
     if (refs.requirementId) {
@@ -368,6 +406,18 @@ export class ProjectsService {
         status: it.status,
         completedAt: it.completedAt ? it.completedAt.toISOString() : null,
       })),
+      categories: orderCategoriesPreOrder(
+        (p.categories ?? []).map((c: any) => ({
+          id: c.id,
+          projectId: c.projectId,
+          parentId: c.parentId ?? null,
+          name: c.name,
+          color: c.color ?? null,
+          sortOrder: c.sortOrder ?? 0,
+          createdById: c.createdById,
+          createdAt: c.createdAt?.toISOString?.() ?? c.createdAt,
+        })),
+      ),
     };
   }
 
@@ -384,6 +434,7 @@ export class ProjectsService {
       phases: { orderBy: { stepOrder: 'asc' as const } },
       milestones: { orderBy: [{ targetDate: 'asc' as const }, { sortOrder: 'asc' as const }] },
       iterations: { orderBy: { seqNo: 'asc' as const } },
+      categories: { orderBy: [{ sortOrder: 'asc' as const }, { createdAt: 'asc' as const }] },
     };
   }
 
@@ -842,6 +893,164 @@ export class ProjectsService {
     return { deleted: true };
   }
 
+  async listCategories(projectId: string) {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { id: true },
+    });
+    if (!project) throw new NotFoundException('项目不存在');
+
+    const [rawCats, tasks] = await Promise.all([
+      this.prisma.taskCategory.findMany({
+        where: { projectId },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.task.findMany({
+        where: { projectId, deletedAt: null },
+        select: {
+          categoryId: true,
+          estimatedHours: true,
+          actualHours: true,
+          progress: true,
+          startDate: true,
+          endDate: true,
+        },
+      }),
+    ]);
+
+    const ordered = orderCategoriesPreOrder(rawCats);
+    return ordered.map((cat) => {
+      const subTreeIds = new Set(collectDescendantIds(rawCats, cat.id));
+      const directTasks = tasks.filter((t) => t.categoryId === cat.id);
+      const treeTasks = tasks.filter((t) => t.categoryId && subTreeIds.has(t.categoryId));
+      const est = treeTasks.reduce((s, t) => s + toNum(t.estimatedHours), 0);
+      const act = treeTasks.reduce((s, t) => s + toNum(t.actualHours), 0);
+      const avg = treeTasks.length
+        ? Math.round(treeTasks.reduce((s, t) => s + t.progress, 0) / treeTasks.length)
+        : 0;
+
+      let minStart: string | null = null;
+      let maxEnd: string | null = null;
+      for (const t of treeTasks) {
+        const s = fmtDateOnly(t.startDate);
+        const e = fmtDateOnly(t.endDate);
+        if (s && (!minStart || s < minStart)) minStart = s;
+        if (e && (!maxEnd || e > maxEnd)) maxEnd = e;
+      }
+
+      return {
+        id: cat.id,
+        projectId: cat.projectId,
+        parentId: cat.parentId,
+        name: cat.name,
+        color: cat.color,
+        sortOrder: cat.sortOrder,
+        createdById: cat.createdById,
+        createdAt: cat.createdAt.toISOString(),
+        depth: cat.depth,
+        fullPath: cat.fullPath,
+        directTaskCount: directTasks.length,
+        taskCount: treeTasks.length,
+        avgProgress: avg,
+        estimatedHours: +est.toFixed(1),
+        actualHours: +act.toFixed(1),
+        startDate: minStart,
+        endDate: maxEnd,
+      };
+    });
+  }
+
+  async createCategory(projectId: string, user: User, dto: UpsertCategoryDto) {
+    const ctx = await this.getPermContext(projectId, user);
+    if (!this.perms.canManageCategories(ctx)) {
+      throw new ForbiddenException('仅项目经理、产品经理或各领域负责人可新建任务分类');
+    }
+    const name = dto.name?.trim();
+    if (!name) throw new BadRequestException('分类名称不能为空');
+
+    const parentId = dto.parentId?.trim() || null;
+    const allCats = await this.prisma.taskCategory.findMany({ where: { projectId } });
+    assertValidCategoryParent(allCats, null, parentId);
+
+    const siblingCount = allCats.filter((c) => (c.parentId ?? null) === parentId).length;
+    const created = await this.prisma.taskCategory.create({
+      data: {
+        projectId,
+        parentId,
+        name,
+        color: dto.color ?? null,
+        sortOrder: dto.sortOrder ?? siblingCount,
+        createdById: user.id,
+      },
+    });
+
+    const nextAll = [...allCats, created];
+    return {
+      ...created,
+      createdAt: created.createdAt.toISOString(),
+      fullPath: buildCategoryFullPath(nextAll, created.id),
+    };
+  }
+
+  async updateCategory(projectId: string, catId: string, user: User, dto: UpsertCategoryDto) {
+    const ctx = await this.getPermContext(projectId, user);
+    if (!this.perms.canManageCategories(ctx)) {
+      throw new ForbiddenException('仅项目经理、产品经理或各领域负责人可编辑任务分类');
+    }
+
+    const allCats = await this.prisma.taskCategory.findMany({ where: { projectId } });
+    const existing = allCats.find((c) => c.id === catId);
+    if (!existing) throw new NotFoundException('任务分类不存在');
+
+    const nextName = dto.name !== undefined ? dto.name.trim() : undefined;
+    if (nextName !== undefined && !nextName) {
+      throw new BadRequestException('分类名称不能为空');
+    }
+
+    const nextParentId =
+      dto.parentId !== undefined ? dto.parentId?.trim() || null : existing.parentId;
+    if (dto.parentId !== undefined) {
+      assertValidCategoryParent(allCats, catId, nextParentId);
+    }
+
+    const updated = await this.prisma.taskCategory.update({
+      where: { id: catId },
+      data: {
+        ...(nextName !== undefined ? { name: nextName } : {}),
+        ...(dto.parentId !== undefined ? { parentId: nextParentId } : {}),
+        ...(dto.color !== undefined ? { color: dto.color } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+      },
+    });
+    return {
+      ...updated,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  }
+
+  async deleteCategory(projectId: string, catId: string, user: User) {
+    const ctx = await this.getPermContext(projectId, user);
+    const existing = await this.prisma.taskCategory.findFirst({
+      where: { id: catId, projectId },
+    });
+    if (!existing) throw new NotFoundException('任务分类不存在');
+
+    if (!this.perms.canDeleteCategory(ctx, existing.createdById, user.id)) {
+      throw new ForbiddenException('仅项目经理、产品经理或该分类创建人可删除任务分类');
+    }
+
+    // Safely promote direct child categories to existing.parentId; linked tasks become uncategorized (SetNull)
+    await this.prisma.$transaction(async (tx) => {
+      await tx.taskCategory.updateMany({
+        where: { projectId, parentId: catId },
+        data: { parentId: existing.parentId },
+      });
+      await tx.taskCategory.delete({ where: { id: catId } });
+    });
+
+    return { deleted: true };
+  }
+
   async getHoursSummary(projectId: string, user: User, iterationId?: string) {
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
@@ -994,29 +1203,33 @@ export class ProjectsService {
     const project = await this.prisma.project.findUnique({ where: { id: projectId } });
     if (!project) throw new NotFoundException('项目不存在');
 
-    const tasks = await this.prisma.task.findMany({
-      where: {
-        projectId,
-        deletedAt: null,
-        ...(iterationId && iterationId !== 'ALL'
-          ? iterationId === 'UNASSIGNED'
-            ? { iterationId: null }
-            : { iterationId }
-          : {}),
-      },
-      include: {
-        iteration: true,
-        requirement: true,
-        phase: true,
-        milestone: true,
-        assignee: true,
-      },
-      orderBy: [{ createdAt: 'asc' }],
-    });
+    const [tasks, allCats] = await Promise.all([
+      this.prisma.task.findMany({
+        where: {
+          projectId,
+          deletedAt: null,
+          ...(iterationId && iterationId !== 'ALL'
+            ? iterationId === 'UNASSIGNED'
+              ? { iterationId: null }
+              : { iterationId }
+            : {}),
+        },
+        include: {
+          iteration: true,
+          requirement: true,
+          phase: true,
+          milestone: true,
+          assignee: true,
+        },
+        orderBy: [{ createdAt: 'asc' }],
+      }),
+      this.prisma.taskCategory.findMany({ where: { projectId } }),
+    ]);
 
     const header = [
       '类型',
       '标题',
+      '任务分类',
       '所属迭代',
       '关联需求',
       '阶段/里程碑',
@@ -1040,6 +1253,7 @@ export class ProjectsService {
       rows.push([
         t.kind === 'BUG' ? 'Bug缺陷' : '研发任务',
         t.title,
+        t.categoryId ? buildCategoryFullPath(allCats, t.categoryId) : '未分类',
         t.iteration?.name ?? '未分配迭代',
         t.requirement ? `[${t.requirement.code}] ${t.requirement.title}` : '',
         t.phase?.name ?? t.milestone?.name ?? '',
@@ -1150,6 +1364,31 @@ export class ProjectsController {
   @Delete(':id/iterations/:iterId')
   deleteIteration(@Param('id') id: string, @Param('iterId') iterId: string, @CurrentUser() user: User) {
     return this.service.deleteIteration(id, iterId, user);
+  }
+
+  @Get(':id/categories')
+  listCategories(@Param('id') id: string) {
+    return this.service.listCategories(id);
+  }
+
+  @Post(':id/categories')
+  createCategory(@Param('id') id: string, @CurrentUser() user: User, @Body() dto: UpsertCategoryDto) {
+    return this.service.createCategory(id, user, dto);
+  }
+
+  @Patch(':id/categories/:catId')
+  updateCategory(
+    @Param('id') id: string,
+    @Param('catId') catId: string,
+    @CurrentUser() user: User,
+    @Body() dto: UpsertCategoryDto,
+  ) {
+    return this.service.updateCategory(id, catId, user, dto);
+  }
+
+  @Delete(':id/categories/:catId')
+  deleteCategory(@Param('id') id: string, @Param('catId') catId: string, @CurrentUser() user: User) {
+    return this.service.deleteCategory(id, catId, user);
   }
 
   @Get(':id/hours-summary')

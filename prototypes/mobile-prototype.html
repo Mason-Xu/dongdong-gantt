@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>咚咚清单 — 移动端交互原型 v2（长跨度甘特双模式 + 个人/分工工时）</title>
+<title>咚咚清单 — 移动端交互原型 v3（父子分类树 + 分类优先甘特）</title>
 <style>
   :root {
     --md-primary: #1a73e8;
@@ -171,6 +171,30 @@
     background: #fff; border: 1px solid #e4ebf3; border-radius: 10px;
     padding: 8px 10px; cursor: pointer;
   }
+  .cat-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .cat-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 600;
+    border: 1px solid transparent;
+  }
+  .tl-subcat {
+    background: #fff; border: 1px solid #e2e9f2; border-radius: 11px;
+    overflow: hidden;
+  }
+  .tl-subcat-hd {
+    padding: 8px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+    background: #f8fbff;
+  }
+  .mg-row-label.cat-root { background: #f3f7fe; font-weight: 700; color: #1f1f1f; }
+  .mg-row-label.cat-sub { background: #fafcff; font-weight: 600; color: #334155; }
+  .mg-cat-bar {
+    position: absolute; top: 8px; height: 18px; border-radius: 5px;
+    font-size: 9.5px; padding: 0 5px; font-weight: 700;
+    display: flex; align-items: center; white-space: nowrap; overflow: hidden; cursor: pointer;
+  }
+  .mg-cat-bar.sub { top: 10px; height: 15px; font-weight: 600; }
+  .m-swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+  .m-swatch.active { border-color: #1f1f1f; transform: scale(1.1); }
 
   /* Horizontal Compact Mobile Gantt */
   .mg-wrap { background: #fff; border: 1px solid var(--md-outline-variant); border-radius: 14px; overflow: hidden; }
@@ -305,7 +329,7 @@
 
 <div class="preview-controls">
   <div class="pc-row">
-    <span><b>移动端原型 v2 · 长跨度甘特双模式 + 个人/分工工时</b></span>
+    <span><b>移动端原型 v3 · 父子分类树 + 分类优先甘特</b></span>
     <button class="role-pill toggle-frame-btn" onclick="document.body.classList.toggle('fullscreen-mode')">切换：手机框 / 自适应宽屏</button>
   </div>
   <div class="role-pills" id="mRolePills"></div>
@@ -352,14 +376,42 @@ const ROLES = [
 const DOM = { PRODUCT: '产品', UI: 'UI设计', FRONTEND: '前端', BACKEND: '后端', INTEGRATION: '联调', GENERAL: '通用' };
 
 let activeRoles = new Set(['FRONTEND', 'MEMBER']);
-let activeTab = 'gantt'; // Default to Gantt so user immediately sees Mobile Long-Span UX!
+let activeTab = 'gantt'; // Default to Gantt so user immediately sees Mobile Category-First UX!
 let activeProjId = 'p1';
 let ganttMode = 'timeline'; // 'timeline' (vertical roadmap) | 'axis' (horizontal zoomable)
+let ganttGroupBy = 'category'; // 'category' | 'phase' — 默认优先按分类展示
+let mobileCatPreset = 'categories'; // 'roots' | 'categories' | 'all'
 let axisZoom = 'month'; // 'month' | 'quarter' | 'fit' | 'week'
 let hideLeftAxis = false;
-let hoursExpanded = true;
+let hoursCardCollapsed = false;
+let hoursExpanded = false;
 let hoursDim = 'person'; // 'person' | 'domain'
 let expandedTlPhases = new Set(['ph3']);
+let collapsedMobSubCats = new Set();
+let expandedMobCatTasks = new Set();
+let editingMobCatId = null;
+let selectedMobCatColor = '#1a73e8';
+const MOB_SWATCHES = ['#1a73e8', '#137333', '#7b1fa2', '#0284c7', '#c2410c', '#db2777', '#d97706', '#0f766e'];
+
+let categories = [
+  { id: 'c1', proj: 'p1', parentId: null, name: '访客通行与前期设计', color: '#7b1fa2', sortOrder: 1, createdBy: '林晓' },
+  { id: 'c1a', proj: 'p1', parentId: 'c1', name: '产品调研与需求原型', color: '#9333ea', sortOrder: 1, createdBy: '林晓' },
+  { id: 'c1b', proj: 'p1', parentId: 'c1', name: '视觉设计与交互规范', color: '#db2777', sortOrder: 2, createdBy: '苏晴' },
+
+  { id: 'c2', proj: 'p1', parentId: null, name: '核心业务研发（前后端并行）', color: '#1a73e8', sortOrder: 2, createdBy: '陈明' },
+  { id: 'c2a', proj: 'p1', parentId: 'c2', name: '后端接口与权限引擎', color: '#137333', sortOrder: 1, createdBy: '周浩' },
+  { id: 'c2a1', proj: 'p1', parentId: 'c2a', name: '物联网网关与鉴权服务', color: '#0f766e', sortOrder: 1, createdBy: '周浩' },
+  { id: 'c2b', proj: 'p1', parentId: 'c2', name: '前端工作台与长周期甘特', color: '#0284c7', sortOrder: 2, createdBy: '陈明' },
+  { id: 'c2b1', proj: 'p1', parentId: 'c2b', name: 'PC 甘特交互引擎', color: '#1a73e8', sortOrder: 1, createdBy: '陈明' },
+  { id: 'c2b2', proj: 'p1', parentId: 'c2b', name: '移动端 H5 适配与抽屉', color: '#0284c7', sortOrder: 2, createdBy: '陈明' },
+  { id: 'c2c', proj: 'p1', parentId: 'c2', name: '能耗监控与报表模块', color: '#d97706', sortOrder: 3, createdBy: '赵阳' },
+
+  { id: 'c3', proj: 'p1', parentId: null, name: '全链路联调与交付验收', color: '#c2410c', sortOrder: 3, createdBy: '陈明' },
+
+  { id: 'c2_1', proj: 'p2', parentId: null, name: '调研与后端数据迁移', color: '#137333', sortOrder: 1, createdBy: '周浩' },
+  { id: 'c2_2', proj: 'p2', parentId: null, name: '新版前端控制台研发', color: '#0284c7', sortOrder: 2, createdBy: '陈明' },
+  { id: 'c2_3', proj: 'p2', parentId: null, name: '灰度联调与上线验收', color: '#c2410c', sortOrder: 3, createdBy: '陈明' }
+];
 
 const projects = {
   p1: {
@@ -383,22 +435,78 @@ const projects = {
 };
 
 let tasks = [
-  { id: 't1', proj: 'p1', phase: 'ph1', title: '园区业务调研与合同需求整理', domain: 'PRODUCT', assignee: '林晓', status: '已完成', progress: 100, start: '2026-01-05', end: '2026-02-12', est: 48, act: 45, priority: 'high' },
-  { id: 't2', proj: 'p1', phase: 'ph2', title: 'Google M3 视觉高保真评审', domain: 'UI', assignee: '苏晴', status: '已完成', progress: 100, start: '2026-02-16', end: '2026-03-22', est: 40, act: 46, priority: 'high' },
-  { id: 't3a', proj: 'p1', phase: 'ph3', title: '后端接口契约设计与接口评审', domain: 'BACKEND', assignee: '周浩', status: '已完成', progress: 100, start: '2026-03-26', end: '2026-04-12', est: 24, act: 24, priority: 'high' },
-  { id: 't3', proj: 'p1', phase: 'ph3', title: '后端核心业务 & 设备 API（并行）', domain: 'BACKEND', assignee: '周浩', status: '进行中', progress: 80, start: '2026-04-13', end: '2026-06-12', est: 80, act: 88, priority: 'high' },
-  { id: 't4', proj: 'p1', phase: 'ph3', title: '前端工作台与甘特（与后端同步并行）', domain: 'FRONTEND', assignee: '陈明', status: '进行中', progress: 70, start: '2026-04-13', end: '2026-07-10', est: 108, act: 72, priority: 'high' },
-  { id: 't5', proj: 'p1', phase: 'ph3', title: '能耗监控报表后端开发', domain: 'BACKEND', assignee: '赵阳', status: '进行中', progress: 35, start: '2026-05-25', end: '2026-07-28', est: 64, act: 22, priority: 'mid' },
-  { id: 't6', proj: 'p1', phase: 'ph3', title: '前后端全链路联调（双端共管）', domain: 'INTEGRATION', assignee: '陈明', status: '进行中', progress: 20, start: '2026-06-15', end: '2026-08-30', est: 56, act: 12, priority: 'high' },
-  { id: 't7', proj: 'p1', phase: 'ph4', title: '中期验收 Docker 部署与演示', domain: 'BACKEND', assignee: '赵阳', status: '待开始', progress: 0, start: '2026-09-01', end: '2026-09-28', est: 32, act: 0, priority: 'high' },
-  { id: 't8', proj: 'p1', phase: 'ph5', title: '终验归档与工时复盘报告', domain: 'GENERAL', assignee: '陈明', status: '待开始', progress: 0, start: '2026-10-08', end: '2026-11-28', est: 28, act: 0, priority: 'low' },
-  { id: 't9', proj: 'p2', phase: 'm1', title: '历史流程调研与接口评审', domain: 'PRODUCT', assignee: '林晓', status: '已完成', progress: 100, start: '2026-04-02', end: '2026-04-26', est: 24, act: 22, priority: 'mid' },
-  { id: 't10', proj: 'p2', phase: 'm2', title: '核心数据清洗后端开发（并行）', domain: 'BACKEND', assignee: '周浩', status: '进行中', progress: 60, start: '2026-04-28', end: '2026-07-08', est: 56, act: 34, priority: 'high' },
-  { id: 't11', proj: 'p2', phase: 'm2', title: '新版控制台前端开发（同步并行）', domain: 'FRONTEND', assignee: '陈明', status: '进行中', progress: 40, start: '2026-04-28', end: '2026-07-12', est: 52, act: 20, priority: 'mid' },
-  { id: 't12', proj: 'p2', phase: 'm3', title: '灰度联调与全员上线验证', domain: 'INTEGRATION', assignee: '陈明', status: '待开始', progress: 0, start: '2026-07-05', end: '2026-08-22', est: 24, act: 0, priority: 'high' }
+  { id: 't1', proj: 'p1', phase: 'ph1', catId: 'c1a', title: '园区业务调研与合同需求整理', domain: 'PRODUCT', assignee: '林晓', status: '已完成', progress: 100, start: '2026-01-05', end: '2026-02-12', est: 48, act: 45, priority: 'high' },
+  { id: 't1b', proj: 'p1', phase: 'ph2', catId: 'c1a', title: '访客预约流程原型与审批口径定稿', domain: 'PRODUCT', assignee: '林晓', status: '已完成', progress: 100, start: '2026-02-16', end: '2026-03-08', est: 24, act: 22, priority: 'mid' },
+  { id: 't2', proj: 'p1', phase: 'ph2', catId: 'c1b', title: 'Google M3 视觉高保真评审', domain: 'UI', assignee: '苏晴', status: '已完成', progress: 100, start: '2026-02-16', end: '2026-03-22', est: 40, act: 46, priority: 'high' },
+  { id: 't3a', proj: 'p1', phase: 'ph3', catId: 'c2a', title: '后端接口契约设计与接口评审', domain: 'BACKEND', assignee: '周浩', status: '已完成', progress: 100, start: '2026-03-26', end: '2026-04-12', est: 24, act: 24, priority: 'high' },
+  { id: 't3', proj: 'p1', phase: 'ph3', catId: 'c2a1', title: '后端核心业务 & 闸机 API（并行）', domain: 'BACKEND', assignee: '周浩', status: '进行中', progress: 80, start: '2026-04-13', end: '2026-06-12', est: 80, act: 88, priority: 'high' },
+  { id: 't3b', proj: 'p1', phase: 'ph3', catId: 'c2a1', title: 'RBAC 权限引擎与分类树服务', domain: 'BACKEND', assignee: '赵阳', status: '已完成', progress: 100, start: '2026-04-18', end: '2026-05-24', est: 36, act: 34, priority: 'mid' },
+  { id: 't4', proj: 'p1', phase: 'ph3', catId: 'c2b1', title: 'PC 甘特分类汇总引擎（并行）', domain: 'FRONTEND', assignee: '陈明', status: '进行中', progress: 75, start: '2026-04-13', end: '2026-07-08', est: 84, act: 60, priority: 'high' },
+  { id: 't4b', proj: 'p1', phase: 'ph3', catId: 'c2b2', title: '移动端双模式甘特与底部抽屉', domain: 'FRONTEND', assignee: '陈明', status: '进行中', progress: 55, start: '2026-05-10', end: '2026-07-16', est: 40, act: 22, priority: 'mid' },
+  { id: 't5', proj: 'p1', phase: 'ph3', catId: 'c2c', title: '能耗监控时序报表后端开发', domain: 'BACKEND', assignee: '赵阳', status: '进行中', progress: 45, start: '2026-05-25', end: '2026-07-28', est: 56, act: 24, priority: 'mid' },
+  { id: 't5b', proj: 'p1', phase: 'ph3', catId: 'c2c', title: '能耗监控大屏前端可视化图表', domain: 'FRONTEND', assignee: '苏晴', status: '进行中', progress: 30, start: '2026-06-05', end: '2026-08-08', est: 44, act: 14, priority: 'mid' },
+  { id: 't6', proj: 'p1', phase: 'ph3', catId: 'c3', title: '前后端全链路联调（双端共管）', domain: 'INTEGRATION', assignee: '陈明', status: '进行中', progress: 25, start: '2026-06-15', end: '2026-08-30', est: 56, act: 12, priority: 'high' },
+  { id: 't7', proj: 'p1', phase: 'ph4', catId: 'c3', title: '中期验收 Docker 部署与演示', domain: 'BACKEND', assignee: '赵阳', status: '待开始', progress: 0, start: '2026-09-01', end: '2026-09-28', est: 32, act: 0, priority: 'high' },
+  { id: 't8', proj: 'p1', phase: 'ph5', catId: 'c3', title: '终验归档与工时复盘报告', domain: 'GENERAL', assignee: '陈明', status: '待开始', progress: 0, start: '2026-10-08', end: '2026-11-28', est: 28, act: 0, priority: 'low' },
+  { id: 't9', proj: 'p2', phase: 'm1', catId: 'c2_1', title: '历史流程调研与接口评审', domain: 'PRODUCT', assignee: '林晓', status: '已完成', progress: 100, start: '2026-04-02', end: '2026-04-26', est: 24, act: 22, priority: 'mid' },
+  { id: 't10', proj: 'p2', phase: 'm2', catId: 'c2_1', title: '核心数据清洗后端开发（并行）', domain: 'BACKEND', assignee: '周浩', status: '进行中', progress: 60, start: '2026-04-28', end: '2026-07-08', est: 56, act: 34, priority: 'high' },
+  { id: 't11', proj: 'p2', phase: 'm2', catId: 'c2_2', title: '新版控制台前端开发（同步并行）', domain: 'FRONTEND', assignee: '陈明', status: '进行中', progress: 40, start: '2026-04-28', end: '2026-07-12', est: 52, act: 20, priority: 'mid' },
+  { id: 't12', proj: 'p2', phase: 'm3', catId: 'c2_3', title: '灰度联调与全员上线验证', domain: 'INTEGRATION', assignee: '陈明', status: '待开始', progress: 0, start: '2026-07-05', end: '2026-08-22', est: 24, act: 0, priority: 'high' }
 ];
 
 function isPM() { return activeRoles.has('PM'); }
+function canManageCategories() {
+  return isPM() || activeRoles.has('PRODUCT') || activeRoles.has('UI') || activeRoles.has('FRONTEND') || activeRoles.has('BACKEND');
+}
+function canDeleteCategory(cat) {
+  return isPM() || activeRoles.has('PRODUCT') || (canManageCategories() && cat.createdBy === ME);
+}
+function getProjCats(pid) { return categories.filter(c => c.proj === pid); }
+function getCatDepth(id, list) {
+  const m = new Map(list.map(c => [c.id, c]));
+  let d = 0, cur = m.get(id), g = 0;
+  while (cur && cur.parentId && g++ < 10) { d++; cur = m.get(cur.parentId); }
+  return d;
+}
+function getCatSubtreeH(id, list) {
+  const ch = list.filter(c => c.parentId === id);
+  return ch.length ? 1 + Math.max(...ch.map(x => getCatSubtreeH(x.id, list))) : 1;
+}
+function getCatDescIds(id, list) {
+  const out = new Set([id]), st = [id];
+  while (st.length) {
+    const cur = st.pop();
+    list.filter(c => c.parentId === cur).forEach(ch => { if (!out.has(ch.id)) { out.add(ch.id); st.push(ch.id); } });
+  }
+  return out;
+}
+function getOrderedCats(pid) {
+  const list = getProjCats(pid), out = [];
+  const walk = (par, d) => {
+    list.filter(c => (c.parentId || null) === par).sort((a,b)=>a.sortOrder-b.sortOrder).forEach(c => {
+      out.push({ ...c, depth: d }); walk(c.id, d + 1);
+    });
+  };
+  walk(null, 0);
+  return out;
+}
+function fmtIndentCat(c) { return c.depth === 0 ? c.name : `${'　'.repeat(c.depth - 1)}└ ${c.name}`; }
+function aggCat(catId, pid, list) {
+  const ids = getCatDescIds(catId, getProjCats(pid));
+  const matched = list.filter(t => t.catId && ids.has(t.catId));
+  return {
+    count: matched.length,
+    est: matched.reduce((s,t)=>s+t.est, 0),
+    act: matched.reduce((s,t)=>s+t.act, 0),
+    avg: matched.length ? Math.round(matched.reduce((s,t)=>s+t.progress,0)/matched.length) : 0,
+    start: matched.length ? matched.map(t=>t.start).sort()[0] : null,
+    end: matched.length ? matched.map(t=>t.end).sort().slice(-1)[0] : null
+  };
+}
+function hexA(hex, a) {
+  const h = (hex || '#1a73e8').replace('#','');
+  return `rgba(${parseInt(h.slice(0,2),16)},${parseInt(h.slice(2,4),16)},${parseInt(h.slice(4,6),16)},${a})`;
+}
 function canManageDomain(d) {
   if (isPM()) return true;
   if (d === 'INTEGRATION') return activeRoles.has('FRONTEND') || activeRoles.has('BACKEND');
@@ -440,8 +548,9 @@ function renderAppBar() {
       <span class="m-sub-pill">${ROLES.filter(r=>activeRoles.has(r.id)).map(r=>r.label).join('+')}</span>
     </div>
     ${showProj ? `<div class="m-proj-tabs">
-      <button class="m-chip ${activeProjId==='p1'?'active':''}" onclick="activeProjId='p1';renderAll()">智慧园区 (11个月·合同)</button>
-      <button class="m-chip ${activeProjId==='p2'?'active':''}" onclick="activeProjId='p2';renderAll()">效率工具 (5个月·非合同)</button>
+      <button class="m-chip ${activeProjId==='p1'?'active':''}" onclick="activeProjId='p1';collapsedMobSubCats=new Set();expandedMobCatTasks=new Set();mobileCatPreset='categories';renderAll()">智慧园区 (11个月·合同)</button>
+      <button class="m-chip ${activeProjId==='p2'?'active':''}" onclick="activeProjId='p2';collapsedMobSubCats=new Set();expandedMobCatTasks=new Set();mobileCatPreset='categories';renderAll()">效率工具 (5个月·非合同)</button>
+      <button class="m-chip" style="border-color:var(--md-primary);color:var(--md-primary);font-weight:600;" onclick="openMobCatSheet()">🗂 分类(${getProjCats(activeProjId).length})</button>
     </div>` : ''}
   `;
 }
@@ -473,8 +582,20 @@ function renderMobileHoursCard(projId) {
           <span>估 ${v.est}h / 实 <b class="${v.act>v.est?'over-txt':''}">${v.act}h</b></span>
         </div>`).join('');
 
+  if (hoursCardCollapsed) {
+    return `
+      <div class="m-hours-card tnum" style="padding:7px 11px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;" onclick="hoursCardCollapsed=false;renderContent()">
+        <span style="font-size:11.5px;"><b>工时</b> 估${totEst}h/实${totAct}h · <span style="color:#0b57d0;">我 ${myAct}/${myEst}h</span></span>
+        <span style="font-size:11px;color:var(--md-primary);font-weight:600;">展开面板 ▼</span>
+      </div>`;
+  }
+
   return `
     <div class="m-hours-card tnum">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <span style="font-size:11px;font-weight:600;color:var(--md-on-surface-variant);">项目工时总览（可折叠腾出甘特空间）</span>
+        <span style="font-size:11px;color:var(--md-primary);font-weight:600;cursor:pointer;" onclick="hoursCardCollapsed=true;renderContent()">收起面板 ▲</span>
+      </div>
       <div class="mh-top-grid">
         <div class="mh-stat">
           <div class="mh-lbl">项目总用时</div>
@@ -504,12 +625,14 @@ function renderMobileHoursCard(projId) {
 
 function renderTaskCard(t) {
   const done = t.status === '已完成', over = isOver(t), allow = canExec(t);
+  const cat = t.catId ? categories.find(c => c.id === t.catId) : null;
   return `<div class="m-card" onclick="openTaskSheet('${t.id}')">
     <div class="m-task-top">
       <div class="m-chk ${done?'done':''} ${t.priority==='high'?'high':''} ${!allow?'disabled':''}" onclick="event.stopPropagation();toggleDone('${t.id}')">${done?'✓':''}</div>
       <div class="m-task-title ${done?'done':''}">${t.title}</div>
     </div>
     <div class="m-task-meta tnum">
+      ${cat ? `<span class="cat-badge" style="background:${hexA(cat.color,0.12)};color:${cat.color};border-color:${hexA(cat.color,0.3)};"><i class="cat-dot" style="width:6px;height:6px;background:${cat.color};"></i>${cat.name}</span>` : ''}
       <span class="dom-badge dom-${t.domain}">${DOM[t.domain]}</span>
       <span>${t.assignee}</span>
       <span>估${t.est}h/实<b class="${t.act>t.est?'over-txt':''}">${t.act}h</b></span>
@@ -520,8 +643,148 @@ function renderTaskCard(t) {
   </div>`;
 }
 
+function applyMobCatPreset(preset) {
+  mobileCatPreset = preset;
+  const list = getProjCats(activeProjId);
+  collapsedMobSubCats = new Set();
+  expandedMobCatTasks = new Set();
+  if (preset === 'roots') list.forEach(c => collapsedMobSubCats.add(c.id));
+  else if (preset === 'all') { list.forEach(c => expandedMobCatTasks.add(c.id)); expandedMobCatTasks.add('__UNCAT__'); }
+  renderContent();
+}
+function toggleMobCatNode(catId, hasChildren, directCount) {
+  mobileCatPreset = '';
+  if (hasChildren) {
+    if (collapsedMobSubCats.has(catId)) collapsedMobSubCats.delete(catId);
+    else if (directCount > 0 && !expandedMobCatTasks.has(catId)) expandedMobCatTasks.add(catId);
+    else { collapsedMobSubCats.add(catId); expandedMobCatTasks.delete(catId); }
+  } else {
+    if (expandedMobCatTasks.has(catId)) expandedMobCatTasks.delete(catId);
+    else expandedMobCatTasks.add(catId);
+  }
+  renderContent();
+}
+
+function renderMobileCategoryRoadmap(p, pTasks) {
+  const totSpan = Math.max(1, diffD(p.start, p.end) + 1);
+  const todayPct = Math.max(0, Math.min(100, diffD(p.start, TODAY) / totSpan * 100));
+  const projCats = getProjCats(p.id);
+  const byParent = new Map();
+  projCats.forEach(c => {
+    const k = c.parentId || null;
+    if (!byParent.has(k)) byParent.set(k, []);
+    byParent.get(k).push(c);
+  });
+  for (const arr of byParent.values()) arr.sort((a,b)=>a.sortOrder-b.sortOrder);
+
+  const renderTaskMini = t => {
+    const tl = Math.max(0, diffD(p.start, t.start) / totSpan * 100);
+    const tw = Math.max(4, (diffD(t.start, t.end) + 1) / totSpan * 100);
+    const col = t.status==='已完成'?'#1e8e3e':(isOver(t)?'#d93025':'#1a73e8');
+    return `<div class="tl-task-mini" onclick="openTaskSheet('${t.id}')">
+      <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;">
+        <span style="font-weight:600;font-size:12px;">${t.title}</span>
+        <span class="dom-badge dom-${t.domain}">${DOM[t.domain]}</span>
+      </div>
+      <div class="tnum" style="display:flex;justify-content:space-between;font-size:10.5px;color:#444746;margin:3px 0 4px;">
+        <span>${t.assignee} · ${t.start.slice(5)}~${t.end.slice(5)}</span>
+        <span>估${t.est}h/实<b class="${t.act>t.est?'over-txt':''}">${t.act}h</b></span>
+      </div>
+      <div class="tl-span-track" style="height:5px;">
+        <div style="position:absolute;left:${tl}%;width:${tw}%;top:0;bottom:0;background:${col};border-radius:99px;"></div>
+        <div class="tl-today-dot" style="left:${todayPct}%;"></div>
+      </div>
+    </div>`;
+  };
+
+  const renderSubCard = (cat, depth) => {
+    const agg = aggCat(cat.id, p.id, pTasks);
+    const children = byParent.get(cat.id) || [];
+    const direct = pTasks.filter(t => t.catId === cat.id);
+    const showChildren = children.length > 0 && !collapsedMobSubCats.has(cat.id);
+    const showDirect = expandedMobCatTasks.has(cat.id);
+    const lp = agg.start ? Math.max(0, diffD(p.start, agg.start) / totSpan * 100) : 0;
+    const wp = (agg.start && agg.end) ? Math.max(5, (diffD(agg.start, agg.end) + 1) / totSpan * 100) : 0;
+    return `<div class="tl-subcat" style="border-left:3px solid ${cat.color};">
+      <div class="tl-subcat-hd" onclick="toggleMobCatNode('${cat.id}',${children.length>0},${direct.length})">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="display:flex;align-items:center;gap:5px;font-weight:700;font-size:12.5px;color:${cat.color};">
+            <i class="cat-dot" style="background:${cat.color};"></i>${cat.name}
+          </span>
+          <span class="tnum" style="font-size:11px;color:${cat.color};font-weight:700;">${agg.avg}% ${(showDirect||showChildren)?'▾':'▸'}</span>
+        </div>
+        <div class="tnum" style="display:flex;justify-content:space-between;font-size:10.5px;color:#444746;">
+          <span>${agg.start ? `${agg.start.slice(5)}~${agg.end.slice(5)}` : '暂无排期'}</span>
+          <span>${agg.count}项 · 估${agg.est}h/实${agg.act}h</span>
+        </div>
+        ${wp ? `<div class="tl-span-track" style="height:6px;">
+          <div style="position:absolute;left:${lp}%;width:${wp}%;top:0;bottom:0;background:${hexA(cat.color,0.28)};border-radius:99px;overflow:hidden;">
+            <div style="height:100%;width:${agg.avg}%;background:${cat.color};border-radius:99px;"></div>
+          </div>
+          <div class="tl-today-dot" style="left:${todayPct}%;"></div>
+        </div>` : ''}
+      </div>
+      ${(showDirect || showChildren) ? `<div style="padding:6px 8px;display:flex;flex-direction:column;gap:6px;background:#fafcff;border-top:1px solid #eef2f6;">
+        ${showDirect ? direct.map(renderTaskMini).join('') : ''}
+        ${showChildren ? children.map(ch => renderSubCard(ch, depth + 1)).join('') : ''}
+      </div>` : ''}
+    </div>`;
+  };
+
+  const roots = byParent.get(null) || [];
+  const cards = roots.map(root => {
+    const agg = aggCat(root.id, p.id, pTasks);
+    const children = byParent.get(root.id) || [];
+    const direct = pTasks.filter(t => t.catId === root.id);
+    const showChildren = children.length > 0 && !collapsedMobSubCats.has(root.id);
+    const showDirect = expandedMobCatTasks.has(root.id);
+    const lp = agg.start ? Math.max(0, diffD(p.start, agg.start) / totSpan * 100) : 0;
+    const wp = (agg.start && agg.end) ? Math.max(5, (diffD(agg.start, agg.end) + 1) / totSpan * 100) : 0;
+    return `<div class="tl-phase" style="border-left:4px solid ${root.color};">
+      <div class="tl-phase-hd" onclick="toggleMobCatNode('${root.id}',${children.length>0},${direct.length})">
+        <div class="tl-hd-top">
+          <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px;">
+            <span class="cat-dot" style="width:10px;height:10px;background:${root.color};"></span>
+            <span>${root.name}</span>
+          </div>
+          <span class="tnum" style="font-size:11.5px;color:${root.color};font-weight:700;">${agg.avg}% ${(showDirect||showChildren)?'▲':'▼'}</span>
+        </div>
+        <div class="tnum" style="display:flex;justify-content:space-between;font-size:11px;color:var(--md-on-surface-variant);">
+          <span>${agg.start ? `${agg.start.slice(2)} ~ ${agg.end.slice(2)}` : '暂无排期'}</span>
+          <span>${agg.count}项 · 估${agg.est}h / 实${agg.act}h</span>
+        </div>
+        ${wp ? `<div class="tl-span-track">
+          <div style="position:absolute;left:${lp}%;width:${wp}%;top:0;bottom:0;background:${hexA(root.color,0.28)};border-radius:99px;overflow:hidden;">
+            <div style="height:100%;width:${agg.avg}%;background:${root.color};border-radius:99px;"></div>
+          </div>
+          <div class="tl-today-dot" style="left:${todayPct}%;"></div>
+        </div>` : ''}
+      </div>
+      ${(showDirect || showChildren) ? `<div class="tl-tasks">
+        ${showDirect ? direct.map(renderTaskMini).join('') : ''}
+        ${showChildren ? children.map(ch => renderSubCard(ch, 1)).join('') : ''}
+      </div>` : ''}
+    </div>`;
+  }).join('');
+
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin:0 2px 8px;gap:6px;flex-wrap:wrap;">
+      <div style="display:flex;gap:4px;">
+        <button class="m-chip ${mobileCatPreset==='roots'?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="applyMobCatPreset('roots')">仅一级</button>
+        <button class="m-chip ${mobileCatPreset==='categories'?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="applyMobCatPreset('categories')">⭐ 优先看分类</button>
+        <button class="m-chip ${mobileCatPreset==='all'?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="applyMobCatPreset('all')">展开任务</button>
+      </div>
+      <span style="font-size:10.5px;color:var(--md-error);font-weight:600;">红线=今日 6/18</span>
+    </div>
+    ${cards}
+  `;
+}
+
 /* Mobile Long-Span Vertical Roadmap View */
 function renderMobileTimelineRoadmap(p, pTasks) {
+  if (ganttGroupBy === 'category' && getProjCats(p.id).length > 0) {
+    return renderMobileCategoryRoadmap(p, pTasks);
+  }
   const totSpan = Math.max(1, diffD(p.start, p.end) + 1);
   const todayPct = Math.max(0, Math.min(100, diffD(p.start, TODAY) / totSpan * 100));
 
@@ -622,7 +885,24 @@ function renderMobileAxisGantt(p, pTasks) {
   Object.values(years).forEach(c => topCells.push(c));
 
   const rows = [];
-  if (p.type === 'CONTRACT') {
+  const projCats = getProjCats(p.id);
+  const useCat = ganttGroupBy === 'category' && projCats.length > 0;
+  if (useCat) {
+    const byPar = new Map();
+    projCats.forEach(c => { const k = c.parentId || null; if (!byPar.has(k)) byPar.set(k, []); byPar.get(k).push(c); });
+    for (const arr of byPar.values()) arr.sort((a,b)=>a.sortOrder-b.sortOrder);
+    const walk = (cat, depth) => {
+      const agg = aggCat(cat.id, p.id, pTasks);
+      const children = byPar.get(cat.id) || [];
+      const direct = pTasks.filter(t => t.catId === cat.id);
+      const showSub = children.length > 0 && !collapsedMobSubCats.has(cat.id);
+      const showT = expandedMobCatTasks.has(cat.id);
+      rows.push({ kind: 'cat', data: cat, depth, agg, hasChildren: children.length > 0, directCount: direct.length, expanded: showSub || showT });
+      if (showT) direct.forEach(t => rows.push({ kind: 'task', data: t }));
+      if (showSub) children.forEach(ch => walk(ch, depth + 1));
+    };
+    (byPar.get(null) || []).forEach(r => walk(r, 0));
+  } else if (p.type === 'CONTRACT') {
     p.phases.forEach(ph => {
       rows.push({ kind: 'phase', data: ph });
       pTasks.filter(t => t.phase === ph.id).forEach(t => rows.push({ kind: 'task', data: t }));
@@ -644,16 +924,20 @@ function renderMobileAxisGantt(p, pTasks) {
           <button class="m-chip ${axisZoom==='fit'?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="axisZoom='fit';renderContent()">全览</button>
         </div>
         <div style="display:flex;gap:4px;">
+          ${useCat ? `<button class="m-chip" style="padding:2px 7px;font-size:10.5px;" onclick="applyMobCatPreset(mobileCatPreset==='all'?'categories':'all')">${mobileCatPreset==='all'?'优先分类':'展开任务'}</button>` : ''}
           <button class="m-chip ${hideLeftAxis?'active':''}" style="padding:2px 8px;font-size:11px;" onclick="hideLeftAxis=!hideLeftAxis;renderContent()">${hideLeftAxis?'显示左列':'宽屏轴'}</button>
         </div>
       </div>
       <div class="mg-scroll">
-        <div class="mg-left ${hideLeftAxis?'hidden':''}">
-          <div class="mg-left-hd">阶段 / 任务</div>
-          ${rows.map(r => r.kind === 'task'
-            ? `<div class="mg-row-label" onclick="openTaskSheet('${r.data.id}')">${r.data.title}</div>`
-            : `<div class="mg-row-label phase">${r.kind==='ms'?'◆':`${r.data.step}.`}${r.data.name}</div>`
-          ).join('')}
+        <div class="mg-left ${hideLeftAxis?'hidden':''}" style="width:124px;">
+          <div class="mg-left-hd">${useCat?'父子分类 / 任务':'阶段 / 任务'}</div>
+          ${rows.map(r => {
+            if (r.kind === 'cat') {
+              return `<div class="mg-row-label ${r.depth===0?'cat-root':'cat-sub'}" style="padding-left:${6+r.depth*9}px;border-left:2.5px solid ${r.data.color};cursor:pointer;" onclick="toggleMobCatNode('${r.data.id}',${r.hasChildren},${r.directCount})">${r.expanded?'▾':'▸'} ${r.data.name}</div>`;
+            }
+            if (r.kind === 'task') return `<div class="mg-row-label" style="padding-left:14px;" onclick="openTaskSheet('${r.data.id}')">${r.data.title}</div>`;
+            return `<div class="mg-row-label phase">${r.kind==='ms'?'◆':`${r.data.step}.`}${r.data.name}</div>`;
+          }).join('')}
         </div>
         <div class="mg-grid" style="min-width:${totalW}px;">
           <div class="mg-tier-top">${topCells.map(c=>`<div class="mg-hcell" style="left:${c.x}px;width:${c.w}px;font-weight:700;">${c.text}</div>`).join('')}</div>
@@ -661,6 +945,16 @@ function renderMobileAxisGantt(p, pTasks) {
           <div style="position:relative;">
             <div class="mg-today-pin" style="left:${todayX}px;"></div>
             ${rows.map(r => {
+              if (r.kind === 'cat') {
+                const c = r.data, agg = r.agg;
+                if (!agg.start || !agg.end) return `<div class="mg-line-row phase"></div>`;
+                const l = diffD(origin, agg.start)*px, w = Math.max(10, (diffD(agg.start, agg.end)+1)*px);
+                const short = w < 62;
+                return `<div class="mg-line-row ${r.depth===0?'phase':''}">
+                  <div class="mg-cat-bar ${r.depth>0?'sub':''}" style="left:${l}px;width:${w}px;background:${hexA(c.color,0.22)};border:1px solid ${c.color};color:${c.color};" onclick="toggleMobCatNode('${c.id}',${r.hasChildren},${r.directCount})">${!short?`${c.name} ${agg.avg}%`:''}</div>
+                  ${short?`<span class="mg-ext" style="left:${l+w+4}px;color:${c.color};font-weight:700;" onclick="toggleMobCatNode('${c.id}',${r.hasChildren},${r.directCount})">${c.name} (${agg.count})</span>`:''}
+                </div>`;
+              }
               if (r.kind === 'phase') {
                 const l = diffD(origin, r.data.start)*px, w = Math.max(8, (diffD(r.data.start, r.data.end)+1)*px);
                 return `<div class="mg-line-row phase"><div class="mg-phase-bar" style="left:${l}px;width:${w}px;">${w>52?r.data.name:''}</div></div>`;
@@ -717,6 +1011,13 @@ function renderContent() {
     const pTasks = tasks.filter(t => t.proj === activeProjId);
     wrap.innerHTML = `
       ${renderMobileHoursCard(activeProjId)}
+      <div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;justify-content:space-between;">
+        <div style="display:flex;gap:5px;">
+          <button class="m-chip ${ganttGroupBy==='category'?'active':''}" onclick="ganttGroupBy='category';renderContent()">🗂 按分类优先</button>
+          <button class="m-chip ${ganttGroupBy==='phase'?'active':''}" onclick="ganttGroupBy='phase';renderContent()">${p.type==='CONTRACT'?'按合同5阶段':'按里程碑'}</button>
+        </div>
+        <button class="m-chip" style="padding:3px 9px;font-size:11px;color:var(--md-primary);border-color:var(--md-primary);" onclick="openMobCatSheet()">+ 分类</button>
+      </div>
       <div class="m-seg">
         <button class="m-seg-btn ${ganttMode==='timeline'?'active':''}" onclick="ganttMode='timeline';renderContent()">竖向路线图 (长周期推荐)</button>
         <button class="m-seg-btn ${ganttMode==='axis'?'active':''}" onclick="ganttMode='axis';renderContent()">横向甘特轴 (月/季/全览)</button>
@@ -765,6 +1066,13 @@ function openTaskSheet(id) {
       </span>
     </div>
     <h3 style="font-size:15.5px;margin-bottom:10px;">${t.title}</h3>
+    <div class="m-field" style="margin-bottom:9px;">
+      <label>所属父子分类（甘特图优先聚合）</label>
+      <select ${full?'':'disabled'} onchange="upd('${t.id}','catId',this.value)">
+        <option value="">-- 未分类 --</option>
+        ${getOrderedCats(t.proj).map(c => `<option value="${c.id}" ${t.catId===c.id?'selected':''}>${fmtIndentCat(c)}</option>`).join('')}
+      </select>
+    </div>
     <div class="field-row">
       <div class="m-field"><label>状态</label><select ${exec?'':'disabled'} onchange="upd('${t.id}','status',this.value)">${['待开始','进行中','已完成','已阻塞'].map(s=>`<option ${t.status===s?'selected':''}>${s}</option>`).join('')}</select></div>
       <div class="m-field"><label>执行人</label><input value="${t.assignee}" disabled /></div>
@@ -798,7 +1106,15 @@ function openQuickAdd() {
     <div class="sheet-handle"></div>
     <h3 style="font-size:15.5px;margin-bottom:10px;">${doms.length ? '新建项目任务' : '添加到个人收集箱'}</h3>
     <div class="m-field" style="margin-bottom:9px;"><label>标题</label><input id="qaTitle" placeholder="输入任务内容..." /></div>
-    ${doms.length ? `<div class="field-row"><div class="m-field"><label>领域</label><select id="qaDom">${doms.map(d=>`<option value="${d}">${DOM[d]}</option>`).join('')}</select></div><div class="m-field"><label>预计工时(h)</label><input id="qaEst" type="number" value="16"></div></div>` : ''}
+    ${doms.length ? `
+      <div class="m-field" style="margin-bottom:9px;">
+        <label>所属任务分类（可选）</label>
+        <select id="qaCat">
+          <option value="">-- 未分类 --</option>
+          ${getOrderedCats(activeProjId).map(c => `<option value="${c.id}">${fmtIndentCat(c)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field-row"><div class="m-field"><label>领域</label><select id="qaDom">${doms.map(d=>`<option value="${d}">${DOM[d]}</option>`).join('')}</select></div><div class="m-field"><label>预计工时(h)</label><input id="qaEst" type="number" value="16"></div></div>` : ''}
     <button class="m-btn" style="width:100%;" onclick="confirmQuickAdd(${doms.length>0})">确认添加</button>
   `;
   document.getElementById('sheetBackdrop').classList.add('open');
@@ -806,10 +1122,105 @@ function openQuickAdd() {
 function confirmQuickAdd(isProj) {
   const title = document.getElementById('qaTitle').value.trim(); if (!title) return showToast('请输入标题');
   if (isProj) {
-    tasks.push({ id: 't'+(tasks.length+1), proj: activeProjId, phase: activeProjId==='p1'?'ph3':'m2', title, domain: document.getElementById('qaDom').value, assignee: ME, status: '待开始', progress: 0, start: TODAY, end: '2026-07-20', est: Number(document.getElementById('qaEst').value)||8, act: 0, priority: 'mid' });
-    showToast('已新建任务并更新工时');
+    const catId = document.getElementById('qaCat')?.value || '';
+    tasks.push({ id: 't'+(tasks.length+1), proj: activeProjId, phase: activeProjId==='p1'?'ph3':'m2', catId, title, domain: document.getElementById('qaDom').value, assignee: ME, status: '待开始', progress: 0, start: TODAY, end: '2026-07-20', est: Number(document.getElementById('qaEst').value)||8, act: 0, priority: 'mid' });
+    if (catId) expandedMobCatTasks.add(catId);
+    showToast('已新建任务并归入分类');
   } else showToast('已保存到个人收集箱');
   closeSheet(); renderAll();
+}
+
+/* Mobile Category Tree Manager Bottom Sheet */
+function openMobCatSheet(presetParentId = '', presetName = '') {
+  const ordered = getOrderedCats(activeProjId);
+  const projCats = getProjCats(activeProjId);
+  const pTasks = tasks.filter(t => t.proj === activeProjId);
+  const canEdit = canManageCategories();
+  const excluded = editingMobCatId ? getCatDescIds(editingMobCatId, projCats) : new Set();
+  const selfH = editingMobCatId ? getCatSubtreeH(editingMobCatId, projCats) : 1;
+  const maxParentDepth = 3 - selfH - 1;
+  const parentOpts = ordered.filter(c => !excluded.has(c.id) && c.depth <= maxParentDepth);
+
+  document.getElementById('sheetBody').innerHTML = `
+    <div class="sheet-handle"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <h3 style="font-size:15.5px;">🗂 任务父子分类管理</h3>
+      <span class="m-sub-pill" style="${canEdit?'background:var(--md-success-container);color:var(--md-success);':''}">${canEdit?'可新建/修改':'只读'}</span>
+    </div>
+    ${canEdit ? `
+      <div style="background:var(--md-surface-low);padding:10px;border-radius:12px;margin-bottom:10px;">
+        <div class="m-field" style="margin-bottom:7px;">
+          <label>${editingMobCatId?'修改分类名称':'新建父/子分类名称'}</label>
+          <input id="mcName" value="${presetName}" placeholder="如：前端详情抽屉 / 支付接口" />
+        </div>
+        <div class="m-field" style="margin-bottom:8px;">
+          <label>上级父分类（最多三级）</label>
+          <select id="mcParent">
+            <option value="">-- 无（一级父分类） --</option>
+            ${parentOpts.map(c => `<option value="${c.id}" ${c.id===presetParentId?'selected':''}>${fmtIndentCat(c)}</option>`).join('')}
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;gap:5px;">
+            ${MOB_SWATCHES.map(hex => `<span class="m-swatch ${selectedMobCatColor===hex?'active':''}" style="background:${hex};" onclick="selectedMobCatColor='${hex}';openMobCatSheet(document.getElementById('mcParent').value,document.getElementById('mcName').value)"></span>`).join('')}
+          </div>
+          <div style="display:flex;gap:5px;">
+            ${editingMobCatId ? `<button class="m-chip" onclick="editingMobCatId=null;openMobCatSheet()">取消</button>` : ''}
+            <button class="m-btn" style="padding:5px 12px;font-size:12px;" onclick="saveMobCat()">${editingMobCatId?'保存':'+ 创建'}</button>
+          </div>
+        </div>
+      </div>
+    ` : ''}
+    <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">
+      ${ordered.map(c => {
+        const agg = aggCat(c.id, activeProjId, pTasks);
+        return `<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border:1px solid #e4ebf3;border-radius:10px;margin-left:${c.depth*14}px;border-left:3.5px solid ${c.color};background:#fff;">
+          <div style="min-width:0;">
+            <div style="font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:5px;">
+              <span class="cat-dot" style="background:${c.color};"></span>${c.name}
+            </div>
+            <div class="tnum" style="font-size:10.5px;color:#444746;">第${c.depth+1}级 · ${agg.count}项 · ${agg.est}h</div>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0;">
+            ${(canEdit && c.depth < 2) ? `<button class="m-chip" style="padding:2px 7px;font-size:10.5px;" onclick="editingMobCatId=null;selectedMobCatColor='${c.color}';openMobCatSheet('${c.id}')">+子</button>` : ''}
+            ${canEdit ? `<button class="m-chip" style="padding:2px 7px;font-size:10.5px;" onclick="editingMobCatId='${c.id}';selectedMobCatColor='${c.color}';openMobCatSheet('${c.parentId||''}','${c.name}')">改</button>` : ''}
+            ${canDeleteCategory(c) ? `<button class="m-chip" style="padding:2px 7px;font-size:10.5px;color:var(--md-error);" onclick="deleteMobCat('${c.id}')">删</button>` : ''}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+    <button class="m-btn" style="width:100%;" onclick="editingMobCatId=null;closeSheet()">完成</button>
+  `;
+  document.getElementById('sheetBackdrop').classList.add('open');
+}
+function saveMobCat() {
+  if (!canManageCategories()) return showToast('权限不足');
+  const name = document.getElementById('mcName').value.trim();
+  const parentId = document.getElementById('mcParent').value || null;
+  if (!name) return showToast('请输入分类名');
+  const projCats = getProjCats(activeProjId);
+  if (editingMobCatId) {
+    const c = categories.find(x => x.id === editingMobCatId);
+    if (c) { c.name = name; c.parentId = parentId; c.color = selectedMobCatColor; }
+    editingMobCatId = null;
+    showToast(`已修改「${name}」`);
+  } else {
+    if (parentId && getCatDepth(parentId, projCats) >= 2) return showToast('最多支持 3 级分类');
+    categories.push({ id: 'mc_'+Date.now().toString(36), proj: activeProjId, parentId, name, color: selectedMobCatColor, sortOrder: projCats.length + 1, createdBy: ME });
+    showToast(`已创建「${name}」`);
+  }
+  renderAll();
+  openMobCatSheet();
+}
+function deleteMobCat(id) {
+  const cat = categories.find(c => c.id === id);
+  if (!cat || !canDeleteCategory(cat)) return showToast('权限不足');
+  categories.forEach(c => { if (c.parentId === id) c.parentId = cat.parentId; });
+  tasks.forEach(t => { if (t.catId === id) t.catId = ''; });
+  categories = categories.filter(c => c.id !== id);
+  showToast(`已删除「${cat.name}」`);
+  renderAll();
+  openMobCatSheet();
 }
 function upd(id, k, v) { const t = tasks.find(x=>x.id===id); t[k]=v; if(k==='status'&&v==='已完成')t.progress=100; openTaskSheet(id); renderContent(); }
 function closeSheet() { document.getElementById('sheetBackdrop').classList.remove('open'); }

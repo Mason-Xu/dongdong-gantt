@@ -1,4 +1,14 @@
 const TOKEN_KEY = 'dd_gantt_token';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
+
+export function buildApiUrl(path: string): string {
+  return `${API_BASE_URL}/api${path}`;
+}
+
+export function buildAttachmentUrl(path: string): string {
+  if (/^(https?:|blob:)/i.test(path)) return path;
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -34,8 +44,8 @@ export async function apiFetch<T = any>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`/api${path}`, {
-    credentials: 'same-origin',
+  const res = await fetch(buildApiUrl(path), {
+    credentials: 'omit',
     ...options,
     headers,
   });
@@ -65,8 +75,8 @@ export async function downloadWithAuth(path: string, fallbackFilename: string): 
   const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const res = await fetch(`/api${path}`, {
-    credentials: 'same-origin',
+  const res = await fetch(buildApiUrl(path), {
+    credentials: 'omit',
     headers,
   });
 
@@ -110,6 +120,25 @@ export async function downloadWithAuth(path: string, fallbackFilename: string): 
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+}
+
+export async function fetchAttachmentBlob(path: string): Promise<Blob> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const res = await fetch(buildAttachmentUrl(path), {
+    credentials: 'omit',
+    headers,
+  });
+  if (!res.ok) {
+    if (res.status === 401 && token) {
+      setStoredToken(null);
+      window.dispatchEvent(new Event('dd-auth-expired'));
+    }
+    throw new ApiError(`附件加载失败 (${res.status})`, res.status);
+  }
+  return res.blob();
 }
 
 export async function uploadAttachment(file: File) {

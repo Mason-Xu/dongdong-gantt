@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   ProjectInfo,
   ProjectRole,
+  TaskCategoryInfo,
   TaskDomain,
   TaskInfo,
   UserInfo,
@@ -15,6 +16,8 @@ export interface ProjectPermissionsResult {
   canEditPhases: boolean;
   canManageIterations: boolean;
   canManageRequirements: boolean;
+  canManageCategories: boolean;
+  canDeleteCategory: (cat: TaskCategoryInfo) => boolean;
   canSubmitBug: boolean;
   canManageDomain: (domain: TaskDomain) => boolean;
   creatableDomains: TaskDomain[];
@@ -38,6 +41,21 @@ export function computeProjectPermissions(
   const canEditPhases = Boolean(user && project && !isArchived && isPM);
   const canManageIterations = Boolean(user && project && !isArchived && (isPM || roles.includes('PRODUCT')));
   const canManageRequirements = Boolean(user && project && !isArchived && (isPM || roles.includes('PRODUCT')));
+  const canManageCategories = Boolean(
+    user &&
+      project &&
+      !isArchived &&
+      (isPM ||
+        roles.includes('PRODUCT') ||
+        roles.includes('UI') ||
+        roles.includes('FRONTEND') ||
+        roles.includes('BACKEND')),
+  );
+  const canDeleteCategory = (cat: TaskCategoryInfo): boolean => {
+    if (!user || !project || isArchived) return false;
+    if (isPM || roles.includes('PRODUCT')) return true;
+    return cat.createdById === user.id && canManageCategories;
+  };
   const canSubmitBug = Boolean(user && project && !isArchived);
 
   const canManageDomain = (domain: TaskDomain): boolean => {
@@ -93,6 +111,8 @@ export function computeProjectPermissions(
     canEditPhases,
     canManageIterations,
     canManageRequirements,
+    canManageCategories,
+    canDeleteCategory,
     canSubmitBug,
     canManageDomain,
     creatableDomains,

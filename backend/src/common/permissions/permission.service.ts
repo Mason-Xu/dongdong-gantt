@@ -23,6 +23,7 @@ const BUG_TRIAGE_FIELDS = new Set([
   'relatedTaskId',
   'requirementId',
   'iterationId',
+  'categoryId',
   'isDone',
 ]);
 
@@ -55,6 +56,24 @@ export class PermissionService {
   canManageRequirements(ctx: ProjectPermContext): boolean {
     if (this.isArchived(ctx)) return false;
     return ctx.isSystemAdmin || ctx.roles.includes('PM') || ctx.roles.includes('PRODUCT');
+  }
+
+  canManageCategories(ctx: ProjectPermContext): boolean {
+    if (this.isArchived(ctx)) return false;
+    return (
+      ctx.isSystemAdmin ||
+      ctx.roles.includes('PM') ||
+      ctx.roles.includes('PRODUCT') ||
+      ctx.roles.includes('UI') ||
+      ctx.roles.includes('FRONTEND') ||
+      ctx.roles.includes('BACKEND')
+    );
+  }
+
+  canDeleteCategory(ctx: ProjectPermContext, createdById: string, currentUserId: string): boolean {
+    if (this.isArchived(ctx)) return false;
+    if (ctx.isSystemAdmin || ctx.roles.includes('PM') || ctx.roles.includes('PRODUCT')) return true;
+    return createdById === currentUserId && this.canManageCategories(ctx);
   }
 
   canManageDomainTask(ctx: ProjectPermContext, domain: DomainCode): boolean {

@@ -70,6 +70,26 @@ export interface ProjectIterationInfo {
   avgProgress?: number;
 }
 
+export interface TaskCategoryInfo {
+  id: string;
+  projectId: string;
+  parentId?: string | null;
+  name: string;
+  color?: string | null;
+  sortOrder: number;
+  createdById: string;
+  createdAt?: string;
+  depth: number;
+  fullPath: string;
+  directTaskCount?: number;
+  taskCount?: number;
+  avgProgress?: number;
+  estimatedHours?: number;
+  actualHours?: number;
+  startDate?: string | null;
+  endDate?: string | null;
+}
+
 export interface AttachmentInfo {
   id: string;
   originalName: string;
@@ -151,6 +171,7 @@ export interface TaskInfo {
   relatedTaskId?: string | null;
   phaseId?: string | null;
   milestoneId?: string | null;
+  categoryId?: string | null;
   title: string;
   description?: string | null;
   domain: TaskDomain;
@@ -170,6 +191,7 @@ export interface TaskInfo {
   creator?: Pick<UserInfo, 'id' | 'displayName' | 'username'>;
   requirement?: { id: string; code: string; title: string } | null;
   iteration?: { id: string; seqNo: number; name: string } | null;
+  category?: { id: string; name: string; parentId?: string | null; color?: string | null } | null;
   project?: { id: string; name: string; type: ProjectType; status: ProjectStatus } | null;
   subtasks: SubtaskInfo[];
   predecessors: TaskDepInfo[];
@@ -190,6 +212,7 @@ export interface ProjectInfo {
   phases: ProjectPhaseInfo[];
   milestones: ProjectMilestoneInfo[];
   iterations: ProjectIterationInfo[];
+  categories: TaskCategoryInfo[];
 }
 
 export interface HoursSummary {

@@ -25,6 +25,7 @@ import {
   TaskInfo,
   UserInfo,
 } from '../../types/models';
+import { formatIndentedCategoryLabel } from '../../utils/categoryTree';
 import { localTodayStr } from '../../utils/date';
 
 interface Props {
@@ -68,6 +69,7 @@ export const BugTrackerBoard: React.FC<Props> = ({
   const [relatedTaskId, setRelatedTaskId] = useState('');
   const [phaseId, setPhaseId] = useState('');
   const [milestoneId, setMilestoneId] = useState('');
+  const [categoryId, setCategoryId] = useState('');
   const [endDate, setEndDate] = useState(localTodayStr(3));
   const [files, setFiles] = useState<AttachmentInfo[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -90,6 +92,7 @@ export const BugTrackerBoard: React.FC<Props> = ({
         ? project.milestones.find((m) => m.status === 'IN_PROGRESS')?.id || project.milestones[0]?.id || ''
         : '',
     );
+    setCategoryId('');
     setEndDate(localTodayStr(3));
     setFiles([]);
     setDialogOpen(true);
@@ -123,6 +126,7 @@ export const BugTrackerBoard: React.FC<Props> = ({
               : project.iterations.find((i) => i.status === 'ACTIVE')?.id || null,
           phaseId: project.type === 'CONTRACT' ? phaseId || null : null,
           milestoneId: project.type === 'NON_CONTRACT' ? milestoneId || null : null,
+          categoryId: categoryId || null,
           kind: 'BUG',
           severity,
           domain,
@@ -244,6 +248,9 @@ export const BugTrackerBoard: React.FC<Props> = ({
                   </Box>
                   {b.requirement && (
                     <Chip size="small" label={b.requirement.code} sx={{ height: 20, fontSize: 10.5 }} />
+                  )}
+                  {b.category && (
+                    <Chip size="small" label={`🗂 ${b.category.name}`} variant="outlined" sx={{ height: 20, fontSize: 10.5 }} />
                   )}
                   <Typography
                     variant="body2"
@@ -429,6 +436,20 @@ export const BugTrackerBoard: React.FC<Props> = ({
               {allDevTasks.map((t) => (
                 <MenuItem key={t.id} value={t.id}>
                   {t.title}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              select
+              label="归属任务分类（选填）"
+              size="small"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+            >
+              <MenuItem value="">未分类</MenuItem>
+              {(project.categories || []).map((c) => (
+                <MenuItem key={c.id} value={c.id}>
+                  {formatIndentedCategoryLabel(c)}
                 </MenuItem>
               ))}
             </TextField>

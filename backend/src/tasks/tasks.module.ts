@@ -41,6 +41,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CurrentUser, JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { collectDescendantIds } from '../common/categories/category-tree.util';
 import { hasDependencyCycle } from '../common/dag/dag.util';
 import { PermissionService } from '../common/permissions/permission.service';
 import {
@@ -87,6 +88,10 @@ export class CreateTaskDto {
   @IsOptional()
   @IsString()
   milestoneId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  categoryId?: string | null;
 
   @IsString()
   @MinLength(1)
@@ -171,6 +176,10 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   milestoneId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  categoryId?: string | null;
 
   @IsOptional()
   @IsString()
@@ -286,6 +295,7 @@ export class TasksService {
       creator: { select: { id: true, displayName: true, username: true } },
       requirement: { select: { id: true, code: true, title: true } },
       iteration: { select: { id: true, seqNo: true, name: true } },
+      category: { select: { id: true, name: true, parentId: true, color: true } },
       project: { select: { id: true, name: true, type: true, status: true } },
       subtasks: { orderBy: [{ sortOrder: 'asc' as const }, { id: 'asc' as const }] },
       predecessors: {
@@ -311,6 +321,7 @@ export class TasksService {
       relatedTaskId: t.relatedTaskId,
       phaseId: t.phaseId,
       milestoneId: t.milestoneId,
+      categoryId: t.categoryId ?? null,
       title: t.title,
       description: t.description,
       domain: t.domain,
@@ -330,6 +341,7 @@ export class TasksService {
       creator: t.creator,
       requirement: t.requirement ?? null,
       iteration: t.iteration ?? null,
+      category: t.category ?? null,
       project: t.project ?? null,
       subtasks: t.subtasks ?? [],
       predecessors: (t.predecessors ?? []).map((d: any) => ({
@@ -356,6 +368,7 @@ export class TasksService {
       scope?: string;
       projectId?: string;
       iterationId?: string;
+      categoryId?: string;
       requirementId?: string;
       kind?: string;
       domain?: string;
@@ -409,6 +422,20 @@ export class TasksService {
 
     if (query.iterationId && query.iterationId !== 'ALL') {
       where.iterationId = query.iterationId === 'UNASSIGNED' ? null : query.iterationId;
+    }
+    if (query.categoryId && query.categoryId !== 'ALL') {
+      if (query.categoryId === 'UNASSIGNED') {
+        where.categoryId = null;
+      } else if (query.projectId) {
+        const allCats = await this.prisma.taskCategory.findMany({
+          where: { projectId: query.projectId },
+          select: { id: true, parentId: true, name: true, sortOrder: true },
+        });
+        const matchedIds = collectDescendantIds(allCats, query.categoryId);
+        where.categoryId = { in: matchedIds };
+      } else {
+        where.categoryId = query.categoryId;
+      }
     }
     if (query.requirementId && query.requirementId !== 'ALL') {
       where.requirementId = query.requirementId === 'UNASSIGNED' ? null : query.requirementId;
@@ -528,6 +555,7 @@ export class TasksService {
         iterationId,
         phaseId: dto.phaseId || null,
         milestoneId: dto.milestoneId || null,
+        categoryId: dto.categoryId || null,
         requirementId: dto.requirementId || null,
         relatedTaskId: dto.relatedTaskId || null,
       });
@@ -550,6 +578,7 @@ export class TasksService {
           relatedTaskId: projectId ? dto.relatedTaskId || null : null,
           phaseId: projectId ? dto.phaseId || null : null,
           milestoneId: projectId ? dto.milestoneId || null : null,
+          categoryId: projectId ? dto.categoryId || null : null,
           title,
           description: dto.description ?? null,
           domain,
@@ -646,6 +675,7 @@ export class TasksService {
         iterationId: dto.iterationId !== undefined ? dto.iterationId || null : undefined,
         phaseId: dto.phaseId !== undefined ? dto.phaseId || null : undefined,
         milestoneId: dto.milestoneId !== undefined ? dto.milestoneId || null : undefined,
+        categoryId: dto.categoryId !== undefined ? dto.categoryId || null : undefined,
         requirementId: dto.requirementId !== undefined ? dto.requirementId || null : undefined,
         relatedTaskId: dto.relatedTaskId !== undefined ? dto.relatedTaskId || null : undefined,
         selfTaskId: taskId,
@@ -706,6 +736,7 @@ export class TasksService {
     if (dto.severity !== undefined) track('严重程度', 'severity', existing.severity, dto.severity);
     if (dto.assigneeId !== undefined) track('执行人ID', 'assigneeId', existing.assigneeId, dto.assigneeId);
     if (dto.iterationId !== undefined) track('所属迭代', 'iterationId', existing.iterationId, dto.iterationId);
+    if (dto.categoryId !== undefined) track('任务分类', 'categoryId', existing.categoryId, dto.categoryId);
     if (dto.requirementId !== undefined) track('关联需求', 'requirementId', existing.requirementId, dto.requirementId);
     if (reopenIncrement > 0) {
       summaryParts.unshift(`打回重开 (第 ${existing.reopenCount + 1} 次)`);
@@ -723,6 +754,7 @@ export class TasksService {
                 relatedTaskId: null,
                 phaseId: null,
                 milestoneId: null,
+                categoryId: null,
               }
             : {
                 ...(dto.iterationId !== undefined ? { iterationId: dto.iterationId || null } : {}),
@@ -730,6 +762,7 @@ export class TasksService {
                 ...(dto.relatedTaskId !== undefined ? { relatedTaskId: dto.relatedTaskId || null } : {}),
                 ...(dto.phaseId !== undefined ? { phaseId: dto.phaseId || null } : {}),
                 ...(dto.milestoneId !== undefined ? { milestoneId: dto.milestoneId || null } : {}),
+                ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId || null } : {}),
               }),
           ...(dto.severity !== undefined ? { severity: dto.severity } : {}),
           ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
@@ -987,6 +1020,7 @@ export class TasksController {
     @Query('scope') scope?: string,
     @Query('projectId') projectId?: string,
     @Query('iterationId') iterationId?: string,
+    @Query('categoryId') categoryId?: string,
     @Query('requirementId') requirementId?: string,
     @Query('kind') kind?: string,
     @Query('domain') domain?: string,
@@ -1000,6 +1034,7 @@ export class TasksController {
       scope,
       projectId,
       iterationId,
+      categoryId,
       requirementId,
       kind,
       domain,

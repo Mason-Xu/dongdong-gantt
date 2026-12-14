@@ -17,6 +17,7 @@ import {
   Typography,
 } from '@mui/material';
 import { apiFetch, uploadAttachment } from '../../api/client';
+import { AuthorizedFileLink } from '../common/AuthorizedAttachment';
 import { DOMAIN_STYLE, REQ_STATUS_LABELS, STATUS_LABELS } from '../../theme/m3Theme';
 import {
   AttachmentInfo,
@@ -300,9 +301,9 @@ export const RequirementsBoard: React.FC<Props> = ({
                     </Link>
                   )}
                   {req.attachments?.map((att) => (
-                    <Link key={att.id} href={att.url} target="_blank" rel="noopener noreferrer" variant="caption">
+                    <AuthorizedFileLink key={att.id} path={att.url} variant="caption">
                       📎 {att.originalName}
-                    </Link>
+                    </AuthorizedFileLink>
                   ))}
                 </Box>
               </Box>

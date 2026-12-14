@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>咚咚清单 — PC 端交互原型 v2（长跨度甘特图 + 角色/个人工时一览）</title>
+<title>咚咚清单 — PC 端交互原型 v3（任务父子分类树 + 分类优先甘特图）</title>
 <style>
   :root {
     --md-primary: #1a73e8;
@@ -407,7 +407,73 @@
     font-weight: 700;
     color: var(--md-on-primary-container);
   }
+  .gantt-left-row.is-cat-root {
+    background: #f4f7fc;
+    font-weight: 700;
+    color: var(--md-on-surface);
+  }
+  .gantt-left-row.is-cat-sub {
+    background: #fafcff;
+    font-weight: 600;
+    color: #2c3545;
+  }
   .gantt-left-row.selected { background: #e8f0fe; }
+  .cat-dot {
+    width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; display: inline-block;
+  }
+  .cat-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 600;
+    border: 1px solid transparent; flex-shrink: 0; cursor: pointer;
+  }
+  .cat-select {
+    padding: 4px 10px; border-radius: var(--radius-sm);
+    border: 1px solid var(--md-outline-variant); background: #fff;
+    color: var(--md-on-surface); font-size: 12px; font-family: inherit;
+    max-width: 200px; cursor: pointer;
+  }
+  .gantt-cat-bar {
+    position: absolute; top: 8px; height: 22px;
+    border-radius: 7px; z-index: 2; cursor: pointer;
+    display: flex; align-items: center; overflow: hidden;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  }
+  .gantt-cat-bar.is-sub { top: 10px; height: 18px; border-radius: 6px; }
+  .gantt-cat-fill {
+    position: absolute; left: 0; top: 0; bottom: 0; pointer-events: none;
+  }
+  .gantt-cat-text {
+    position: relative; z-index: 1; padding: 0 8px;
+    font-size: 11.5px; font-weight: 700; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .gantt-cat-bar.is-sub .gantt-cat-text { font-size: 11px; font-weight: 600; }
+  .cat-tree-card {
+    background: #fff; border: 1px solid var(--md-outline-variant);
+    border-radius: var(--radius-md); margin-bottom: 10px; overflow: hidden;
+  }
+  .cat-tree-hd {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 14px; background: #f6f9fe; border-bottom: 1px solid #e6edf6; gap: 8px;
+  }
+  .cat-sub-block {
+    border-top: 1px dashed #e1e8f2; background: #fcfdff;
+  }
+  .cat-sub-hd {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 14px 7px 32px; background: #f8fafd; border-bottom: 1px solid #eef2f7; gap: 8px;
+  }
+  .cat-sub-hd.depth-2 { padding-left: 52px; background: #fcfdff; }
+  .color-swatch {
+    width: 22px; height: 22px; border-radius: 50%; cursor: pointer;
+    border: 2px solid transparent; transition: transform 0.12s;
+  }
+  .color-swatch.active { border-color: #1f1f1f; transform: scale(1.12); }
+  .cat-mgr-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border: 1px solid #e4ebf3; border-radius: 10px;
+    margin-bottom: 6px; background: #fff;
+  }
   .fold-btn {
     width: 18px; height: 18px; border-radius: 4px; border: none;
     background: transparent; cursor: pointer; color: var(--md-on-primary-container);
@@ -595,7 +661,7 @@
 
 <div class="proto-bar">
   <div class="proto-bar-left">
-    <span class="proto-badge">PC 原型 v2 · 长跨度甘特 + 分工工时</span>
+    <span class="proto-badge">PC 原型 v3 · 父子分类树 + 分类优先甘特</span>
     <span>模拟当前用户（<b>陈明</b>）角色（可多选，并集鉴权）：</span>
     <div class="role-switcher" id="roleSwitcher"></div>
   </div>
@@ -684,9 +750,11 @@
           <button class="filter-chip" data-dom="BACKEND" onclick="setDomainFilter('BACKEND')">后端</button>
           <button class="filter-chip" data-dom="INTEGRATION" onclick="setDomainFilter('INTEGRATION')">联调</button>
           <button class="filter-chip" data-dom="GENERAL" onclick="setDomainFilter('GENERAL')">通用</button>
+          <select class="cat-select" id="catFilterSelect" onchange="setCategoryFilter(this.value)" title="按父子任务分类筛选（选父分类自动含子分类）"></select>
           <span id="assigneeFilterPill"></span>
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
+          <button class="btn btn-outlined btn-sm" id="btnCatMgr" onclick="openCategoryModal()">🗂 任务分类</button>
           <button class="btn btn-outlined btn-sm" onclick="exportCSV()">导出 CSV</button>
           <button class="btn btn-outlined btn-sm" onclick="toast('已生成当前缩放视角的高清甘特图 PNG')">导出甘特图</button>
           <button class="btn btn-filled btn-sm" id="btnNewTask" onclick="openNewTaskModal()">+ 新建任务</button>
@@ -727,6 +795,7 @@
     <div class="field-grid">
       <div class="field"><label>所属领域</label><select id="ntDomain"></select></div>
       <div class="field"><label>所属阶段 / 节点</label><select id="ntPhase"></select></div>
+      <div class="field" style="grid-column:span 2;"><label>所属任务分类（父子分类树，可选 · 甘特图优先按分类展示）</label><select id="ntCategory"></select></div>
       <div class="field" style="grid-column:span 2;"><label>关联项目需求（可选，对应 PM/产品经理提出的需求）</label><select id="ntReq"></select></div>
       <div class="field"><label>计划开始</label><input type="date" id="ntStart" value="2026-06-20"></div>
       <div class="field"><label>计划截止</label><input type="date" id="ntEnd" value="2026-07-15"></div>
@@ -755,6 +824,37 @@
     <div class="modal-actions">
       <button class="btn btn-outlined" onclick="closeModal('newReqModal')">取消</button>
       <button class="btn btn-filled" onclick="createRequirement()">发布需求</button>
+    </div>
+  </div>
+</div>
+
+<!-- Task Category Tree Manager Modal -->
+<div class="modal-backdrop" id="catModal">
+  <div class="modal-card" style="width:580px;max-height:86vh;display:flex;flex-direction:column;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div class="modal-title" style="margin-bottom:0;">🗂 任务父子分类管理（最多三级）</div>
+      <span id="catPermBadge" class="m3-chip chip-ok" style="font-size:11px;">可新建与修改</span>
+    </div>
+    <div style="font-size:12px;color:var(--md-on-surface-variant);margin-bottom:10px;">
+      当项目前后端任务繁多时，可按模块建立「父分类 → 子分类 → 细分类」，甘特图默认<b>优先展示分类名与汇总进度条</b>，一键折叠/展开任务明细。
+    </div>
+    <div id="catFormBox" style="background:var(--md-surface-low);border:1px solid var(--md-outline-variant);border-radius:12px;padding:10px 12px;margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:700;margin-bottom:7px;display:flex;justify-content:space-between;align-items:center;">
+        <span id="catFormHeading">新建分类</span>
+        <button class="btn btn-outlined btn-sm" id="catFormCancelEdit" style="display:none;padding:2px 8px;font-size:11px;" onclick="resetCatForm()">取消编辑</button>
+      </div>
+      <div class="field-grid" style="margin-bottom:8px;">
+        <div class="field"><label>分类名称</label><input id="cmName" placeholder="例如：核心业务研发 / 后端接口引擎" /></div>
+        <div class="field"><label>上级父分类（不选则为一级分类）</label><select id="cmParent"></select></div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:6px;" id="cmSwatches"></div>
+        <button class="btn btn-filled btn-sm" id="cmSubmitBtn" onclick="saveCategoryForm()">+ 创建分类</button>
+      </div>
+    </div>
+    <div id="catTreeList" style="flex:1;overflow-y:auto;max-height:330px;padding-right:2px;"></div>
+    <div class="modal-actions" style="margin-top:12px;">
+      <button class="btn btn-filled" onclick="closeModal('catModal')">完成</button>
     </div>
   </div>
 </div>
@@ -799,11 +899,42 @@ let assigneeFilter = 'ALL';
 let breakdownMode = 'person'; // 'person' | 'domain'
 let breakdownExpanded = true;
 let ganttZoom = 'month'; // 'day' | 'week' | 'month' | 'quarter' | 'fit'
+let ganttGroupBy = 'category'; // 'category' | 'phase'
+let ganttExpandPreset = 'categories'; // 'roots' | 'categories' | 'all' — 默认「优先看分类」
+let listGroupBy = 'category'; // 'category' | 'phase'
+let categoryFilter = 'ALL'; // 'ALL' | 'UNASSIGNED' | categoryId
 let collapsedPhases = new Set();
+let collapsedCatChildren = new Set(); // hides sub-categories of a category
+let expandedCatTasks = new Set(); // shows leaf tasks directly under a category (empty by default = 优先看分类!)
 let selectedTaskId = 't4';
 let detailTab = 'comments';
 let editingPhaseId = null;
+let editingCatId = null;
+let selectedCatColor = '#1a73e8';
 let pendingCommentFiles = [];
+const CAT_SWATCHES = ['#1a73e8', '#137333', '#7b1fa2', '#0284c7', '#c2410c', '#db2777', '#d97706', '#0f766e', '#475569'];
+
+let categories = [
+  // proj-1: 智慧园区管理平台 V2.0 (最多三级父子分类，展示前后端任务繁多时如何清爽聚合)
+  { id: 'c1', projectId: 'proj-1', parentId: null, name: '访客通行与前期设计', color: '#7b1fa2', sortOrder: 1, createdBy: '林晓' },
+  { id: 'c1a', projectId: 'proj-1', parentId: 'c1', name: '产品调研与需求原型', color: '#9333ea', sortOrder: 1, createdBy: '林晓' },
+  { id: 'c1b', projectId: 'proj-1', parentId: 'c1', name: '视觉设计与交互规范', color: '#db2777', sortOrder: 2, createdBy: '苏晴' },
+
+  { id: 'c2', projectId: 'proj-1', parentId: null, name: '核心业务研发（前后端并行）', color: '#1a73e8', sortOrder: 2, createdBy: '陈明' },
+  { id: 'c2a', projectId: 'proj-1', parentId: 'c2', name: '后端接口与权限引擎', color: '#137333', sortOrder: 1, createdBy: '周浩' },
+  { id: 'c2a1', projectId: 'proj-1', parentId: 'c2a', name: '物联网网关与鉴权服务', color: '#0f766e', sortOrder: 1, createdBy: '周浩' },
+  { id: 'c2b', projectId: 'proj-1', parentId: 'c2', name: '前端工作台与长周期甘特', color: '#0284c7', sortOrder: 2, createdBy: '陈明' },
+  { id: 'c2b1', projectId: 'proj-1', parentId: 'c2b', name: 'PC 甘特交互引擎', color: '#1a73e8', sortOrder: 1, createdBy: '陈明' },
+  { id: 'c2b2', projectId: 'proj-1', parentId: 'c2b', name: '移动端 H5 适配与抽屉', color: '#0284c7', sortOrder: 2, createdBy: '陈明' },
+  { id: 'c2c', projectId: 'proj-1', parentId: 'c2', name: '能耗监控与报表模块', color: '#d97706', sortOrder: 3, createdBy: '赵阳' },
+
+  { id: 'c3', projectId: 'proj-1', parentId: null, name: '全链路联调与交付验收', color: '#c2410c', sortOrder: 3, createdBy: '陈明' },
+
+  // proj-2: 内部效率工具重构
+  { id: 'c2_1', projectId: 'proj-2', parentId: null, name: '调研与后端数据迁移', color: '#137333', sortOrder: 1, createdBy: '周浩' },
+  { id: 'c2_2', projectId: 'proj-2', parentId: null, name: '新版前端控制台研发', color: '#0284c7', sortOrder: 2, createdBy: '陈明' },
+  { id: 'c2_3', projectId: 'proj-2', parentId: null, name: '灰度联调与上线验收', color: '#c2410c', sortOrder: 3, createdBy: '陈明' }
+];
 
 const pendingUsers = [
   { id: 'u1', name: '李然', email: 'liran@team.com', roleNote: '前端开发', status: 'pending' },
@@ -847,10 +978,10 @@ let requirements = [
 ];
 let reqFilter = 'ALL';
 
-// Realistic 11-month contract project tasks: 接口评审 → 前后端同步并行开发(SS) → 重叠联调(FF/FS)
+// Realistic 11-month contract project tasks: 接口评审 → 前后端同步并行开发(SS) → 重叠联调(FF/FS)，挂载至 2~3 级父子分类
 let tasks = [
   {
-    id: 't1', projectId: 'proj-1', reqId: 'r1', phaseId: 'p1', title: '园区业务调研与合同需求清单整理', domain: 'PRODUCT',
+    id: 't1', projectId: 'proj-1', reqId: 'r1', phaseId: 'p1', categoryId: 'c1a', title: '园区业务调研与合同需求清单整理', domain: 'PRODUCT',
     assignee: '林晓', priority: 'high', status: '已完成', progress: 100,
     start: '2026-01-05', end: '2026-02-12', estHours: 48, actHours: 45, deps: [],
     subtasks: [{ text: '实地调研 3 个园区物业痛点', done: true }, { text: '输出合同范围说明书', done: true }],
@@ -858,7 +989,14 @@ let tasks = [
     logs: [{ time: '02-12', text: '林晓 更新状态为「已完成」，实际耗时 45h' }]
   },
   {
-    id: 't2', projectId: 'proj-1', reqId: 'r2', phaseId: 'p2', title: '全平台信息架构与 Google M3 视觉稿评审', domain: 'UI',
+    id: 't1b', projectId: 'proj-1', reqId: 'r1', phaseId: 'p2', categoryId: 'c1a', title: '访客预约流程原型与审批口径定稿', domain: 'PRODUCT',
+    assignee: '林晓', priority: 'mid', status: '已完成', progress: 100,
+    start: '2026-02-16', end: '2026-03-08', estHours: 24, actHours: 22, deps: [{ id: 't1', type: 'FS' }],
+    subtasks: [{ text: '访客小程序预约交互稿', done: true }],
+    comments: [], logs: []
+  },
+  {
+    id: 't2', projectId: 'proj-1', reqId: 'r2', phaseId: 'p2', categoryId: 'c1b', title: '全平台信息架构与 Google M3 视觉稿评审', domain: 'UI',
     assignee: '苏晴', priority: 'high', status: '已完成', progress: 100,
     start: '2026-02-16', end: '2026-03-22', estHours: 40, actHours: 46, deps: [{ id: 't1', type: 'FS' }],
     subtasks: [{ text: 'PC 大屏与控制台高保真', done: true }, { text: '移动端 H5 适配规范', done: true }],
@@ -866,7 +1004,7 @@ let tasks = [
     logs: [{ time: '03-22', text: '苏晴 登记实际耗时 46h（超支 +6h）' }]
   },
   {
-    id: 't3a', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', title: '后端接口契约设计与前后端接口评审', domain: 'BACKEND',
+    id: 't3a', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', categoryId: 'c2a', title: '后端接口契约设计与前后端接口评审', domain: 'BACKEND',
     assignee: '周浩', priority: 'high', status: '已完成', progress: 100,
     start: '2026-03-26', end: '2026-04-12', estHours: 24, actHours: 24, deps: [{ id: 't1', type: 'FS' }, { id: 't2', type: 'FS' }],
     subtasks: [{ text: '输出 OpenAPI / Swagger 接口文档', done: true }, { text: '前后端共同评审通过字段与错误码', done: true }],
@@ -874,7 +1012,7 @@ let tasks = [
     logs: [{ time: '04-12', text: '周浩 标记「接口评审」已完成，触发前后端并行开发' }]
   },
   {
-    id: 't3', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', title: '后端核心业务 & 物联网设备 API 开发（并行）', domain: 'BACKEND',
+    id: 't3', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', categoryId: 'c2a1', title: '后端核心业务 & 物联网闸机 API 开发（并行）', domain: 'BACKEND',
     assignee: '周浩', priority: 'high', status: '进行中', progress: 80,
     start: '2026-04-13', end: '2026-06-12', estHours: 80, actHours: 88, deps: [{ id: 't3a', type: 'FS' }],
     subtasks: [{ text: 'PostgreSQL 表结构与 Prisma 迁移', done: true }, { text: '多角色 RBAC 权限守卫', done: true }, { text: '闸机协议压测', done: false }],
@@ -882,37 +1020,58 @@ let tasks = [
     logs: [{ time: '06-15', text: '周浩 更新实际耗时 88h（已逾期）' }]
   },
   {
-    id: 't4', projectId: 'proj-1', reqId: 'r2', phaseId: 'p3', title: '前端工作台 + 长周期甘特开发（与后端同步并行）', domain: 'FRONTEND',
-    assignee: '陈明', priority: 'high', status: '进行中', progress: 70,
-    start: '2026-04-13', end: '2026-07-10', estHours: 108, actHours: 72, deps: [{ id: 't3a', type: 'FS' }, { id: 't3', type: 'SS' }],
-    subtasks: [{ text: '按评审文档 Mock 数据先行开发页面', done: true }, { text: '月/季/全览长跨度甘特引擎', done: true }, { text: '移动端双模式适配', done: false }],
-    comments: [{ user: '陈明', time: '06-18', text: '前端基于 Mock 已完成主体页面，现已同步切入真实接口联调。' }],
-    logs: [{ time: '06-18', text: '陈明 更新进度 55% → 70%，实际耗时 72h' }]
+    id: 't3b', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', categoryId: 'c2a1', title: 'RBAC 多角色权限引擎与审计日志服务', domain: 'BACKEND',
+    assignee: '赵阳', priority: 'mid', status: '已完成', progress: 100,
+    start: '2026-04-18', end: '2026-05-24', estHours: 36, actHours: 34, deps: [{ id: 't3a', type: 'FS' }],
+    subtasks: [{ text: '项目成员角色并集校验', done: true }, { text: '任务分类树递归查询与防成环', done: true }],
+    comments: [], logs: []
   },
   {
-    id: 't5', projectId: 'proj-1', reqId: 'r3', phaseId: 'p3', title: '能耗报表后端服务开发（二期并行）', domain: 'BACKEND',
-    assignee: '赵阳', priority: 'mid', status: '进行中', progress: 35,
-    start: '2026-05-25', end: '2026-07-28', estHours: 64, actHours: 22, deps: [{ id: 't3a', type: 'FS' }],
+    id: 't4', projectId: 'proj-1', reqId: 'r2', phaseId: 'p3', categoryId: 'c2b1', title: '前端工作台 + 长周期甘特引擎（同步并行）', domain: 'FRONTEND',
+    assignee: '陈明', priority: 'high', status: '进行中', progress: 75,
+    start: '2026-04-13', end: '2026-07-08', estHours: 84, actHours: 60, deps: [{ id: 't3a', type: 'FS' }, { id: 't3', type: 'SS' }],
+    subtasks: [{ text: '按评审文档 Mock 数据先行开发页面', done: true }, { text: '父子分类树优先汇总甘特条', done: true }, { text: '拖拽排期与依赖校验', done: false }],
+    comments: [{ user: '陈明', time: '06-18', text: '分类优先甘特图已完成，展开/折叠几十个前后端任务丝滑无压力。' }],
+    logs: [{ time: '06-18', text: '陈明 更新进度 55% → 75%，实际耗时 60h' }]
+  },
+  {
+    id: 't4b', projectId: 'proj-1', reqId: 'r2', phaseId: 'p3', categoryId: 'c2b2', title: '移动端 H5 双模式甘特与快捷抽屉适配', domain: 'FRONTEND',
+    assignee: '陈明', priority: 'mid', status: '进行中', progress: 55,
+    start: '2026-05-10', end: '2026-07-16', estHours: 40, actHours: 22, deps: [{ id: 't4', type: 'SS' }],
+    subtasks: [{ text: '竖向分类路线图卡片', done: true }, { text: '宽屏横向甘特轴折叠按钮', done: false }],
+    comments: [], logs: []
+  },
+  {
+    id: 't5', projectId: 'proj-1', reqId: 'r3', phaseId: 'p3', categoryId: 'c2c', title: '能耗监控时序统计后端服务开发', domain: 'BACKEND',
+    assignee: '赵阳', priority: 'mid', status: '进行中', progress: 45,
+    start: '2026-05-25', end: '2026-07-28', estHours: 56, actHours: 24, deps: [{ id: 't3a', type: 'FS' }],
     subtasks: [{ text: '时序数据汇总查询优化', done: true }, { text: 'Excel/PDF 报表导出接口', done: false }],
     comments: [], logs: []
   },
   {
-    id: 't6', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', title: '前后端全链路联调与集成测试（双端共管）', domain: 'INTEGRATION',
-    assignee: '陈明', priority: 'high', status: '进行中', progress: 20,
+    id: 't5b', projectId: 'proj-1', reqId: 'r3', phaseId: 'p3', categoryId: 'c2c', title: '园区能耗监控大屏前端可视化图表', domain: 'FRONTEND',
+    assignee: '苏晴', priority: 'mid', status: '进行中', progress: 30,
+    start: '2026-06-05', end: '2026-08-08', estHours: 44, actHours: 14, deps: [{ id: 't5', type: 'SS' }],
+    subtasks: [{ text: '楼栋水电冷热趋势图', done: true }, { text: '租户分摊账单明细页', done: false }],
+    comments: [], logs: []
+  },
+  {
+    id: 't6', projectId: 'proj-1', reqId: 'r1', phaseId: 'p3', categoryId: 'c3', title: '前后端全链路联调与集成测试（双端共管）', domain: 'INTEGRATION',
+    assignee: '陈明', priority: 'high', status: '进行中', progress: 25,
     start: '2026-06-15', end: '2026-08-30', estHours: 56, actHours: 12, deps: [{ id: 't3', type: 'FF' }, { id: 't4', type: 'FF' }, { id: 't5', type: 'FF' }],
-    subtasks: [{ text: '核心鉴权与任务 CRUD 联调打通', done: true }, { text: '甘特图拖拽 + 依赖校验联调', done: false }, { text: '全量边界压测与 Bug 清零', done: false }],
+    subtasks: [{ text: '核心鉴权与任务 CRUD 联调打通', done: true }, { text: '甘特图拖拽 + 分类汇总联调', done: false }, { text: '全量边界压测与 Bug 清零', done: false }],
     comments: [{ user: '陈明', time: '06-18', text: '已提前进入联调窗口，前/后端负责人均可共同编辑本任务。' }],
     logs: [{ time: '06-15', text: '项目经理 启动前后端联调阶段（与开发尾声重叠推进）' }]
   },
   {
-    id: 't7', projectId: 'proj-1', phaseId: 'p4', title: '中期验收部署（Docker 持久化）与客户演示', domain: 'BACKEND',
+    id: 't7', projectId: 'proj-1', reqId: 'r1', phaseId: 'p4', categoryId: 'c3', title: '中期验收部署（Docker 持久化）与客户演示', domain: 'BACKEND',
     assignee: '赵阳', priority: 'high', status: '待开始', progress: 0,
     start: '2026-09-01', end: '2026-09-28', estHours: 32, actHours: 0, deps: [{ id: 't6', type: 'FS' }],
     subtasks: [{ text: '客户机房 Docker Compose 交付', done: false }],
     comments: [], logs: []
   },
   {
-    id: 't8', projectId: 'proj-1', phaseId: 'p5', title: '终验问题闭环、运维手册与项目结项归档', domain: 'GENERAL',
+    id: 't8', projectId: 'proj-1', reqId: 'r2', phaseId: 'p5', categoryId: 'c3', title: '终验问题闭环、运维手册与项目结项归档', domain: 'GENERAL',
     assignee: '陈明', priority: 'low', status: '待开始', progress: 0,
     start: '2026-10-08', end: '2026-11-28', estHours: 28, actHours: 0, deps: [{ id: 't7', type: 'FS' }],
     subtasks: [{ text: '全量工时偏差复盘与归档', done: false }],
@@ -920,25 +1079,25 @@ let tasks = [
   },
   // Non-contract project (5 months)
   {
-    id: 't9', projectId: 'proj-2', reqId: 'r4', phaseId: 'm1', title: '历史流程痛点调研与接口评审', domain: 'PRODUCT',
+    id: 't9', projectId: 'proj-2', reqId: 'r4', phaseId: 'm1', categoryId: 'c2_1', title: '历史流程痛点调研与接口评审', domain: 'PRODUCT',
     assignee: '林晓', priority: 'mid', status: '已完成', progress: 100,
     start: '2026-04-02', end: '2026-04-26', estHours: 24, actHours: 22, deps: [],
     subtasks: [{ text: '输出重构范围与接口清单', done: true }], comments: [], logs: []
   },
   {
-    id: 't10', projectId: 'proj-2', reqId: 'r4', phaseId: 'm2', title: '核心数据迁移后端开发（并行）', domain: 'BACKEND',
+    id: 't10', projectId: 'proj-2', reqId: 'r4', phaseId: 'm2', categoryId: 'c2_1', title: '核心数据迁移后端开发（并行）', domain: 'BACKEND',
     assignee: '周浩', priority: 'high', status: '进行中', progress: 60,
     start: '2026-04-28', end: '2026-07-08', estHours: 56, actHours: 34, deps: [{ id: 't9', type: 'FS' }],
     subtasks: [{ text: '编写 Prisma 增量迁移脚本', done: true }, { text: '灰度库完整性校验', done: false }], comments: [], logs: []
   },
   {
-    id: 't11', projectId: 'proj-2', reqId: 'r4', phaseId: 'm2', title: '新版控制台前端开发（同步并行）', domain: 'FRONTEND',
+    id: 't11', projectId: 'proj-2', reqId: 'r4', phaseId: 'm2', categoryId: 'c2_2', title: '新版控制台前端开发（同步并行）', domain: 'FRONTEND',
     assignee: '陈明', priority: 'mid', status: '进行中', progress: 40,
     start: '2026-04-28', end: '2026-07-12', estHours: 52, actHours: 20, deps: [{ id: 't9', type: 'FS' }, { id: 't10', type: 'SS' }],
     subtasks: [{ text: '重构任务抽屉与快捷键', done: false }], comments: [], logs: []
   },
   {
-    id: 't12', projectId: 'proj-2', phaseId: 'm3', title: '灰度联调与全员上线验证', domain: 'INTEGRATION',
+    id: 't12', projectId: 'proj-2', phaseId: 'm3', categoryId: 'c2_3', title: '灰度联调与全员上线验证', domain: 'INTEGRATION',
     assignee: '陈明', priority: 'high', status: '待开始', progress: 0,
     start: '2026-07-05', end: '2026-08-22', estHours: 24, actHours: 0, deps: [{ id: 't10', type: 'FF' }, { id: 't11', type: 'FF' }],
     subtasks: [{ text: '灰度联调与回滚演练', done: false }], comments: [], logs: []
@@ -949,6 +1108,89 @@ let tasks = [
 function isPM() { return activeRoles.has('PM'); }
 function canManageReqs() { return isPM() || activeRoles.has('PRODUCT'); }
 function canEditPhases() { return isPM(); }
+// PM / 产品 / UI / 前端 / 后端负责人均可新建和修改任务分类；纯小组员只读
+function canManageCategories() {
+  return isPM() || activeRoles.has('PRODUCT') || activeRoles.has('UI') || activeRoles.has('FRONTEND') || activeRoles.has('BACKEND');
+}
+function canDeleteCategory(cat) {
+  return isPM() || activeRoles.has('PRODUCT') || (canManageCategories() && cat.createdBy === CURRENT_USER);
+}
+
+/* Task Category Tree Helpers (max 3 levels: depth 0, 1, 2) */
+function getProjectCategories(pid) {
+  return categories.filter(c => c.projectId === pid);
+}
+function getCatDepth(catId, list) {
+  const byId = new Map(list.map(c => [c.id, c]));
+  let depth = 0, cur = byId.get(catId), guard = 0;
+  while (cur && cur.parentId && guard++ < 10) {
+    depth++;
+    cur = byId.get(cur.parentId);
+  }
+  return depth;
+}
+function getCatSubtreeHeight(catId, list) {
+  const children = list.filter(c => c.parentId === catId);
+  if (!children.length) return 1;
+  return 1 + Math.max(...children.map(ch => getCatSubtreeHeight(ch.id, list)));
+}
+function getCatDescendantIds(catId, list) {
+  const out = new Set([catId]);
+  const stack = [catId];
+  while (stack.length) {
+    const id = stack.pop();
+    list.filter(c => c.parentId === id).forEach(ch => {
+      if (!out.has(ch.id)) { out.add(ch.id); stack.push(ch.id); }
+    });
+  }
+  return out;
+}
+function getOrderedCategories(pid) {
+  const list = getProjectCategories(pid);
+  const out = [];
+  const visit = (parentId, depth) => {
+    list.filter(c => (c.parentId || null) === parentId)
+      .sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, 'zh-CN'))
+      .forEach(c => {
+        out.push({ ...c, depth });
+        visit(c.id, depth + 1);
+      });
+  };
+  visit(null, 0);
+  return out;
+}
+function getCatFullPath(catId, pid) {
+  if (!catId) return '';
+  const list = getProjectCategories(pid);
+  const byId = new Map(list.map(c => [c.id, c]));
+  const parts = [];
+  let cur = byId.get(catId), guard = 0;
+  while (cur && guard++ < 10) {
+    parts.unshift(cur.name);
+    cur = cur.parentId ? byId.get(cur.parentId) : null;
+  }
+  return parts.join(' / ');
+}
+function formatIndentedCat(c) {
+  return c.depth === 0 ? c.name : `${'　'.repeat(c.depth - 1)}└ ${c.name}`;
+}
+function aggregateCategorySubtree(catId, pid, taskList) {
+  const list = getProjectCategories(pid);
+  const ids = getCatDescendantIds(catId, list);
+  const matched = taskList.filter(t => t.categoryId && ids.has(t.categoryId));
+  const est = matched.reduce((s, t) => s + t.estHours, 0);
+  const act = matched.reduce((s, t) => s + t.actHours, 0);
+  const avgProg = matched.length ? Math.round(matched.reduce((s, t) => s + t.progress, 0) / matched.length) : 0;
+  const start = matched.length ? matched.map(t => t.start).sort()[0] : null;
+  const end = matched.length ? matched.map(t => t.end).sort().slice(-1)[0] : null;
+  const overdueCount = matched.filter(isOverdue).length;
+  return { count: matched.length, est, act, avgProg, start, end, overdueCount };
+}
+function hexAlpha(hex, a) {
+  const h = (hex || '#1a73e8').replace('#', '');
+  const r = parseInt(h.slice(0,2), 16), g = parseInt(h.slice(2,4), 16), b = parseInt(h.slice(4,6), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
 function canManageDomain(d) {
   if (isPM()) return true;
   if (d === 'INTEGRATION') return activeRoles.has('FRONTEND') || activeRoles.has('BACKEND');
@@ -985,10 +1227,10 @@ function renderRoleSwitcher() {
   const names = ALL_ROLES.filter(r => activeRoles.has(r.id)).map(r => r.label);
   document.getElementById('userRolesSub').textContent = names.join(' + ');
   document.getElementById('roleSummary').textContent = isPM()
-    ? '权限：项目全盘管理（阶段+全部任务）'
+    ? '权限：项目全盘管理（阶段+分类树+全部任务）'
     : (getCreatableDomains().length
-        ? `权限：管理【${getCreatableDomains().map(d=>DOMAIN_LABELS[d]).join('、')}】+ 自己任务`
-        : '权限：全员查看 + 仅更新自己负责任务');
+        ? `权限：管理【${getCreatableDomains().map(d=>DOMAIN_LABELS[d]).join('、')}】+ 分类树新建修改`
+        : '权限：全员查看 + 分类只读 + 仅更新自己任务');
   document.getElementById('btnNewTask').disabled = getCreatableDomains().length === 0;
 }
 function toggleRole(id) {
@@ -1001,7 +1243,10 @@ function toggleRole(id) {
 
 function switchNav(nav) {
   activeNav = nav;
-  domainFilter = 'ALL'; assigneeFilter = 'ALL';
+  domainFilter = 'ALL'; assigneeFilter = 'ALL'; categoryFilter = 'ALL'; reqFilter = 'ALL';
+  collapsedCatChildren = new Set();
+  expandedCatTasks = new Set();
+  ganttExpandPreset = 'categories';
   document.querySelectorAll('.nav-item[data-nav]').forEach(el => el.classList.toggle('active', el.dataset.nav === nav));
   if (!nav.startsWith('proj-')) activeView = 'list';
   renderAll();
@@ -1014,6 +1259,15 @@ function switchView(v) {
 function setDomainFilter(d) {
   domainFilter = d;
   document.querySelectorAll('#domainFilters .filter-chip').forEach(c => c.classList.toggle('active', c.dataset.dom === d));
+  renderWorkspace();
+}
+function setCategoryFilter(cid) {
+  categoryFilter = cid;
+  if (cid !== 'ALL' && cid !== 'UNASSIGNED') {
+    const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
+    const desc = getCatDescendantIds(cid, getProjectCategories(pid));
+    desc.forEach(id => expandedCatTasks.add(id));
+  }
   renderWorkspace();
 }
 function toggleAssigneeFilter(name) {
@@ -1035,6 +1289,12 @@ function getScopedTasks() {
   if (domainFilter !== 'ALL') list = list.filter(t => t.domain === domainFilter);
   if (assigneeFilter !== 'ALL') list = list.filter(t => t.assignee === assigneeFilter);
   if (reqFilter !== 'ALL') list = list.filter(t => t.reqId === reqFilter);
+  if (categoryFilter === 'UNASSIGNED') {
+    list = list.filter(t => !t.categoryId);
+  } else if (categoryFilter !== 'ALL' && activeNav.startsWith('proj-')) {
+    const desc = getCatDescendantIds(categoryFilter, getProjectCategories(activeNav));
+    list = list.filter(t => t.categoryId && desc.has(t.categoryId));
+  }
   return list;
 }
 
@@ -1130,7 +1390,26 @@ function renderHeader() {
     const rq = requirements.find(r => r.id === reqFilter);
     pills.push(`<span class="m3-chip chip-noncontract" style="cursor:pointer;" onclick="reqFilter='ALL';renderWorkspace()">需求：${rq ? rq.code : reqFilter} ✕</span>`);
   }
+  if (categoryFilter !== 'ALL') {
+    const catLabel = categoryFilter === 'UNASSIGNED' ? '未分类' : getCatFullPath(categoryFilter, activeNav);
+    pills.push(`<span class="m3-chip chip-contract" style="cursor:pointer;" onclick="setCategoryFilter('ALL')">🗂 分类：${catLabel} ✕</span>`);
+  }
   ap.innerHTML = pills.join(' ');
+
+  const catSel = document.getElementById('catFilterSelect');
+  const catBtn = document.getElementById('btnCatMgr');
+  if (isProj) {
+    const ordered = getOrderedCategories(activeNav);
+    catSel.style.display = 'inline-block';
+    catBtn.style.display = 'inline-flex';
+    catBtn.textContent = `🗂 任务分类 (${ordered.length})`;
+    catSel.innerHTML = `<option value="ALL">全部分类 (${ordered.length})</option>`
+      + ordered.map(c => `<option value="${c.id}" ${categoryFilter===c.id?'selected':''}>${formatIndentedCat(c)}</option>`).join('')
+      + `<option value="UNASSIGNED" ${categoryFilter==='UNASSIGNED'?'selected':''}>仅看未分类任务</option>`;
+  } else {
+    catSel.style.display = 'none';
+    catBtn.style.display = 'none';
+  }
 
   if (isProj) {
     const p = projects[activeNav];
@@ -1149,14 +1428,16 @@ function renderHeader() {
 }
 
 /* Task Row */
-function renderTaskRow(t) {
+function renderTaskRow(t, hideCatChip = false) {
   const overdue = isOverdue(t);
   const canChk = canUpdateExecution(t) || t.projectId === 'inbox';
   const done = t.status === '已完成';
+  const cat = t.categoryId ? categories.find(c => c.id === t.categoryId) : null;
   return `
     <div class="task-row ${selectedTaskId===t.id?'selected':''}" onclick="selectTask('${t.id}')">
       <div class="chk p-${t.priority} ${done?'checked':''} ${!canChk?'disabled':''}" onclick="event.stopPropagation();toggleTaskDone('${t.id}')">${done?'✓':''}</div>
       <div class="task-title-cell">
+        ${(!hideCatChip && cat) ? `<span class="cat-chip" style="background:${hexAlpha(cat.color,0.12)};color:${cat.color};border-color:${hexAlpha(cat.color,0.3)};" title="点击按此分类筛选：${getCatFullPath(cat.id, t.projectId)}" onclick="event.stopPropagation();setCategoryFilter('${cat.id}')"><i class="cat-dot" style="width:6px;height:6px;background:${cat.color};"></i>${cat.name}</span>` : ''}
         ${t.reqId ? (() => { const rq = requirements.find(r=>r.id===t.reqId); return rq ? `<span class="m3-chip chip-noncontract" style="font-size:10px;padding:1px 6px;flex-shrink:0;" title="关联需求：${rq.title}" onclick="event.stopPropagation();reqFilter='${rq.id}';renderWorkspace()">📋 ${rq.code}</span>` : ''; })() : ''}
         <span class="task-title-text ${done?'done':''}">${t.title}</span>
         ${overdue?`<span class="m3-chip chip-overdue" style="font-size:10.5px;padding:1px 6px;">逾期${diffDays(t.end,TODAY)}天</span>`:''}
@@ -1172,16 +1453,98 @@ function renderTaskRow(t) {
     </div>`;
 }
 
+function renderListCategoryTree(pid, scoped) {
+  const allCats = getProjectCategories(pid);
+  const roots = allCats.filter(c => !c.parentId).sort((a,b)=>a.sortOrder-b.sortOrder);
+  const canCat = canManageCategories();
+  const canTask = getCreatableDomains().length > 0;
+
+  function renderSubNode(cat, depth) {
+    const agg = aggregateCategorySubtree(cat.id, pid, scoped);
+    const direct = scoped.filter(t => t.categoryId === cat.id);
+    const children = allCats.filter(c => c.parentId === cat.id).sort((a,b)=>a.sortOrder-b.sortOrder);
+    if (categoryFilter !== 'ALL' && agg.count === 0) return '';
+    return `
+      <div class="cat-sub-block">
+        <div class="cat-sub-hd depth-${depth}" style="border-left:3px solid ${cat.color};">
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+            <span class="cat-dot" style="background:${cat.color};"></span>
+            <span style="font-weight:700;font-size:13px;">${cat.name}</span>
+            <span class="m3-chip" style="background:${hexAlpha(cat.color,0.12)};color:${cat.color};font-size:10.5px;">${depth===1?'二级分类':'三级分类'} · ${agg.count}项 · ${agg.avgProg}%</span>
+            ${agg.start ? `<span class="tnum" style="font-size:11px;color:var(--md-on-surface-variant);">${agg.start.slice(5)} ~ ${agg.end.slice(5)}</span>` : ''}
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;" class="tnum">
+            <span style="font-size:11.5px;color:var(--md-on-surface-variant);">估 ${agg.est}h / 实 ${agg.act}h</span>
+            ${canTask ? `<button class="btn btn-outlined btn-sm" style="padding:2px 8px;font-size:11px;" onclick="openNewTaskModal('','${cat.id}')">+ 任务</button>` : ''}
+          </div>
+        </div>
+        ${direct.map(t => renderTaskRow(t, true)).join('')}
+        ${children.map(ch => renderSubNode(ch, depth + 1)).join('')}
+      </div>`;
+  }
+
+  const rootCards = roots.map(root => {
+    const agg = aggregateCategorySubtree(root.id, pid, scoped);
+    if (categoryFilter !== 'ALL' && agg.count === 0) return '';
+    const direct = scoped.filter(t => t.categoryId === root.id);
+    const children = allCats.filter(c => c.parentId === root.id).sort((a,b)=>a.sortOrder-b.sortOrder);
+    return `
+      <div class="cat-tree-card" style="border-left:4px solid ${root.color};">
+        <div class="cat-tree-hd">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="cat-dot" style="width:11px;height:11px;background:${root.color};"></span>
+            <span style="font-weight:700;font-size:14.5px;">${root.name}</span>
+            <span class="m3-chip" style="background:${hexAlpha(root.color,0.14)};color:${root.color};font-size:11px;">一级分类 · ${agg.count}项 · 进度 ${agg.avgProg}%</span>
+            ${agg.start ? `<span class="phase-dates tnum">${agg.start} ~ ${agg.end}</span>` : ''}
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;" class="tnum">
+            <span style="font-size:12px;color:var(--md-on-surface-variant);">汇总：估 ${agg.est}h / 实 ${agg.act}h</span>
+            ${canCat ? `<button class="btn btn-outlined btn-sm" style="padding:3px 9px;font-size:11.5px;" onclick="openCategoryModal('${root.id}')">+ 子分类</button>` : ''}
+            ${canTask ? `<button class="btn btn-tonal btn-sm" style="padding:3px 9px;font-size:11.5px;" onclick="openNewTaskModal('','${root.id}')">+ 任务</button>` : ''}
+          </div>
+        </div>
+        ${direct.map(t => renderTaskRow(t, true)).join('')}
+        ${children.map(ch => renderSubNode(ch, 1)).join('')}
+        ${(!direct.length && !children.length) ? '<div style="padding:10px 16px;font-size:12px;color:var(--md-outline);">该分类下暂无任务</div>' : ''}
+      </div>`;
+  }).join('');
+
+  const uncat = scoped.filter(t => !t.categoryId);
+  const uncatHtml = uncat.length ? `
+    <div class="cat-tree-card" style="border-left:4px solid #94a3b8;">
+      <div class="cat-tree-hd"><span style="font-weight:700;">未分类任务 (${uncat.length})</span></div>
+      ${uncat.map(t => renderTaskRow(t, true)).join('')}
+    </div>` : '';
+  return rootCards + uncatHtml;
+}
+
 function renderListView() {
   const body = document.getElementById('wsBody');
   const scoped = getScopedTasks();
   if (!activeNav.startsWith('proj-')) {
-    body.innerHTML = `<div class="phase-card"><div class="phase-header"><span class="phase-name">任务清单 (${scoped.length})</span></div>${scoped.map(renderTaskRow).join('') || '<div style="padding:24px;text-align:center;color:#747775;">暂无任务</div>'}</div>`;
+    body.innerHTML = `<div class="phase-card"><div class="phase-header"><span class="phase-name">任务清单 (${scoped.length})</span></div>${scoped.map(t => renderTaskRow(t)).join('') || '<div style="padding:24px;text-align:center;color:#747775;">暂无任务</div>'}</div>`;
     return;
   }
   const proj = projects[activeNav];
+  const hasCats = getProjectCategories(activeNav).length > 0;
+  const switcherHtml = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:12px;color:var(--md-on-surface-variant);font-weight:600;">清单分组方式：</span>
+        <div class="segmented">
+          <button class="seg-btn ${listGroupBy==='category'?'active':''}" style="padding:4px 12px;font-size:12px;" onclick="listGroupBy='category';renderListView()">🗂 按父子分类树</button>
+          <button class="seg-btn ${listGroupBy==='phase'?'active':''}" style="padding:4px 12px;font-size:12px;" onclick="listGroupBy='phase';renderListView()">${proj.type==='CONTRACT'?'按合同 5 阶段':'按项目里程碑'}</button>
+        </div>
+      </div>
+      <button class="btn btn-outlined btn-sm" onclick="openCategoryModal()">🗂 管理分类树（新建/修改父子分类）</button>
+    </div>`;
+
+  if (listGroupBy === 'category' && hasCats) {
+    body.innerHTML = switcherHtml + renderListCategoryTree(activeNav, scoped);
+    return;
+  }
   if (proj.type === 'CONTRACT') {
-    body.innerHTML = proj.phases.map(ph => {
+    body.innerHTML = switcherHtml + proj.phases.map(ph => {
       const list = scoped.filter(t => t.phaseId === ph.id);
       const pEst = list.reduce((s,t)=>s+t.estHours,0), pAct = list.reduce((s,t)=>s+t.actHours,0);
       return `<div class="phase-card">
@@ -1197,11 +1560,11 @@ function renderListView() {
             <button class="btn btn-outlined btn-sm ${canEditPhases()?'':'locked'}" onclick="openPhaseModal('${ph.id}')">编辑阶段时间</button>
           </div>
         </div>
-        ${list.length ? list.map(renderTaskRow).join('') : '<div style="padding:12px 16px;font-size:12px;color:var(--md-outline);">当前筛选下暂无任务</div>'}
+        ${list.length ? list.map(t => renderTaskRow(t)).join('') : '<div style="padding:12px 16px;font-size:12px;color:var(--md-outline);">当前筛选下暂无任务</div>'}
       </div>`;
     }).join('');
   } else {
-    body.innerHTML = `
+    body.innerHTML = switcherHtml + `
       <div class="phase-card">
         <div class="phase-header">
           <div class="phase-left"><span class="legend-diamond"></span><span class="phase-name">项目时间节点（里程碑）</span></div>
@@ -1214,7 +1577,7 @@ function renderListView() {
           </div>`).join('')}
         </div>
       </div>
-      <div class="phase-card"><div class="phase-header"><span class="phase-name">任务时间节点 (${scoped.length})</span></div>${scoped.map(renderTaskRow).join('')}</div>
+      <div class="phase-card"><div class="phase-header"><span class="phase-name">任务时间节点 (${scoped.length})</span></div>${scoped.map(t => renderTaskRow(t)).join('')}</div>
     `;
   }
 }
@@ -1305,22 +1668,83 @@ function renderGanttView() {
   const proj = projects[activeNav];
   const scoped = getScopedTasks();
   const availW = Math.max(580, body.clientWidth - 320);
+  const projCats = getProjectCategories(activeNav);
+  const effectiveGroupBy = (ganttGroupBy === 'category' && projCats.length > 0) ? 'category' : 'phase';
 
   const meta = buildTimelineMeta(proj.start, proj.end, ganttZoom, availW);
   lastGanttMeta = meta;
   const { originStr, pxPerDay, totalW, topCells, botCells, vlines } = meta;
   const todayX = (diffDays(originStr, TODAY) + 0.5) * pxPerDay;
 
-  // Build visible rows with Phase Collapse support
   const rows = [];
-  if (proj.type === 'CONTRACT') {
+  if (effectiveGroupBy === 'category') {
+    const byParent = new Map();
+    projCats.forEach(c => {
+      const k = c.parentId || null;
+      if (!byParent.has(k)) byParent.set(k, []);
+      byParent.get(k).push(c);
+    });
+    for (const arr of byParent.values()) {
+      arr.sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, 'zh-CN'));
+    }
+
+    const walkCat = (cat, depth) => {
+      const agg = aggregateCategorySubtree(cat.id, activeNav, scoped);
+      if (categoryFilter !== 'ALL' && agg.count === 0) return;
+      const children = byParent.get(cat.id) || [];
+      const directTasks = scoped.filter(t => t.categoryId === cat.id);
+      const hasChildren = children.length > 0;
+      const showSubCats = hasChildren && !collapsedCatChildren.has(cat.id);
+      const showDirectTasks = expandedCatTasks.has(cat.id);
+      rows.push({
+        kind: 'category',
+        data: cat,
+        depth,
+        agg,
+        hasChildren,
+        directCount: directTasks.length,
+        isExpanded: (hasChildren && showSubCats) || showDirectTasks,
+        showSubCats,
+        showDirectTasks
+      });
+      if (showDirectTasks) {
+        directTasks.forEach(t => rows.push({ kind: 'task', data: t, depth: depth + 1 }));
+      }
+      if (showSubCats) {
+        children.forEach(ch => walkCat(ch, depth + 1));
+      }
+    };
+    (byParent.get(null) || []).forEach(root => walkCat(root, 0));
+
+    const uncatTasks = scoped.filter(t => !t.categoryId);
+    if (uncatTasks.length) {
+      const uEst = uncatTasks.reduce((s, t) => s + t.estHours, 0);
+      const uAct = uncatTasks.reduce((s, t) => s + t.actHours, 0);
+      const uAvg = Math.round(uncatTasks.reduce((s, t) => s + t.progress, 0) / uncatTasks.length);
+      const uStart = uncatTasks.map(t => t.start).sort()[0];
+      const uEnd = uncatTasks.map(t => t.end).sort().slice(-1)[0];
+      const showU = expandedCatTasks.has('__UNCAT__');
+      rows.push({
+        kind: 'category',
+        data: { id: '__UNCAT__', name: '未分类任务', color: '#64748b' },
+        depth: 0,
+        agg: { count: uncatTasks.length, est: uEst, act: uAct, avgProg: uAvg, start: uStart, end: uEnd, overdueCount: uncatTasks.filter(isOverdue).length },
+        hasChildren: false,
+        directCount: uncatTasks.length,
+        isExpanded: showU,
+        showSubCats: false,
+        showDirectTasks: showU
+      });
+      if (showU) uncatTasks.forEach(t => rows.push({ kind: 'task', data: t, depth: 1 }));
+    }
+  } else if (proj.type === 'CONTRACT') {
     proj.phases.forEach(ph => {
       const pTasks = scoped.filter(t => t.phaseId === ph.id);
       const avgProg = pTasks.length ? Math.round(pTasks.reduce((s,t)=>s+t.progress,0) / pTasks.length) : (ph.status==='已完成'?100:0);
       const pEst = pTasks.reduce((s,t)=>s+t.estHours, 0);
       rows.push({ kind: 'phase', data: ph, count: pTasks.length, avgProg, pEst });
       if (!collapsedPhases.has(ph.id)) {
-        pTasks.forEach(t => rows.push({ kind: 'task', data: t }));
+        pTasks.forEach(t => rows.push({ kind: 'task', data: t, depth: 1 }));
       }
     });
   } else {
@@ -1328,7 +1752,7 @@ function renderGanttView() {
       const mTasks = scoped.filter(t => t.phaseId === m.id);
       rows.push({ kind: 'milestone', data: m, count: mTasks.length });
       if (!collapsedPhases.has(m.id)) {
-        mTasks.forEach(t => rows.push({ kind: 'task', data: t }));
+        mTasks.forEach(t => rows.push({ kind: 'task', data: t, depth: 1 }));
       }
     });
   }
@@ -1336,7 +1760,7 @@ function renderGanttView() {
   const rowIdx = {};
   rows.forEach((r, i) => { if (r.kind === 'task') rowIdx[r.data.id] = i; });
 
-  // SVG Dependency Arrows: FS (solid), SS (blue dashed parallel), FF (orange dashed integration sync)
+  // SVG Dependency Arrows: FS (solid), SS (blue dashed parallel), FF (orange dashed finish-to-finish sync)
   let svgPaths = '';
   rows.forEach((r, idx) => {
     if (r.kind !== 'task' || !r.data.deps?.length) return;
@@ -1351,23 +1775,18 @@ function renderGanttView() {
       const y2 = idx * 38 + 19;
 
       if (depType === 'SS') {
-        // Start-to-Start parallel sync line (left edges connected with blue dashed bracket)
         const x1 = diffDays(originStr, src.start) * pxPerDay;
         const x2 = diffDays(originStr, t.start) * pxPerDay;
         const railX = Math.min(x1, x2) - 10;
         const d = `M ${x1} ${y1} L ${railX} ${y1} L ${railX} ${y2} L ${x2 - 4} ${y2}`;
         svgPaths += `<path d="${d}" fill="none" stroke="#1a73e8" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-ss)" />`;
       } else if (depType === 'FF') {
-        // Finish-to-Finish / Integration convergence line (orange dashed)
         const x1 = (diffDays(originStr, src.end) + 1) * pxPerDay;
-        const x2 = diffDays(originStr, t.start) * pxPerDay;
-        const midX = x2 >= x1 + 10 ? (x1 + x2) / 2 : x1 + 10;
-        const d = x2 >= x1 + 8
-          ? `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2 - 4} ${y2}`
-          : `M ${x1} ${y1} L ${x1 + 10} ${y1} L ${x1 + 10} ${y2 - 8} L ${x2 + 12} ${y2 - 8} L ${x2 + 12} ${y2 - 12}`;
+        const x2 = (diffDays(originStr, t.end) + 1) * pxPerDay;
+        const railX = Math.max(x1, x2) + 12;
+        const d = `M ${x1} ${y1} L ${railX} ${y1} L ${railX} ${y2} L ${x2 + 4} ${y2}`;
         svgPaths += `<path d="${d}" fill="none" stroke="#ea580c" stroke-width="1.5" stroke-dasharray="4 2" marker-end="url(#arrow-ff)" />`;
       } else {
-        // Standard FS (Finish-to-Start solid gray)
         const x1 = (diffDays(originStr, src.end) + 1) * pxPerDay;
         const x2 = diffDays(originStr, t.start) * pxPerDay;
         const midX = x2 >= x1 + 12 ? (x1 + x2) / 2 : x1 + 10;
@@ -1387,22 +1806,35 @@ function renderGanttView() {
     <div class="gantt-shell">
       <div class="gantt-topbar">
         <div class="gantt-controls">
-          <div class="segmented">
-            <button class="seg-btn ${ganttZoom==='day'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="setZoom('day')">日</button>
-            <button class="seg-btn ${ganttZoom==='week'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="setZoom('week')">周</button>
-            <button class="seg-btn ${ganttZoom==='month'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="setZoom('month')">月</button>
-            <button class="seg-btn ${ganttZoom==='quarter'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="setZoom('quarter')">季</button>
-            <button class="seg-btn ${ganttZoom==='fit'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="setZoom('fit')">全览 (一屏看全年)</button>
+          <div class="segmented" title="切换甘特图分组维度">
+            <button class="seg-btn ${effectiveGroupBy==='category'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="setGanttGroupBy('category')">🗂 按任务分类</button>
+            <button class="seg-btn ${effectiveGroupBy==='phase'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="setGanttGroupBy('phase')">${proj.type==='CONTRACT'?'按合同5阶段':'按里程碑'}</button>
           </div>
-          <button class="btn btn-outlined btn-sm" onclick="scrollToToday()">定位今日 (6/18)</button>
-          <button class="btn btn-outlined btn-sm" onclick="toggleAllPhases(${!allCollapsed})">${allCollapsed ? '展开全部任务' : '仅看阶段总览'}</button>
+          ${effectiveGroupBy === 'category' ? `
+            <div class="segmented" title="控制父子分类与明细任务的展开层级">
+              <button class="seg-btn ${ganttExpandPreset==='roots'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="applyCatExpandPreset('roots')">仅一级分类</button>
+              <button class="seg-btn ${ganttExpandPreset==='categories'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="applyCatExpandPreset('categories')">⭐ 优先看分类</button>
+              <button class="seg-btn ${ganttExpandPreset==='all'?'active':''}" style="padding:4px 10px;font-size:12px;" onclick="applyCatExpandPreset('all')">展开全部任务</button>
+            </div>
+          ` : `
+            <button class="btn btn-outlined btn-sm" onclick="toggleAllPhases(${!allCollapsed})">${allCollapsed ? '展开全部任务' : '仅看阶段总览'}</button>
+          `}
+          <div class="segmented">
+            <button class="seg-btn ${ganttZoom==='day'?'active':''}" style="padding:4px 9px;font-size:12px;" onclick="setZoom('day')">日</button>
+            <button class="seg-btn ${ganttZoom==='week'?'active':''}" style="padding:4px 9px;font-size:12px;" onclick="setZoom('week')">周</button>
+            <button class="seg-btn ${ganttZoom==='month'?'active':''}" style="padding:4px 9px;font-size:12px;" onclick="setZoom('month')">月</button>
+            <button class="seg-btn ${ganttZoom==='quarter'?'active':''}" style="padding:4px 9px;font-size:12px;" onclick="setZoom('quarter')">季</button>
+            <button class="seg-btn ${ganttZoom==='fit'?'active':''}" style="padding:4px 9px;font-size:12px;" onclick="setZoom('fit')">全览</button>
+          </div>
+          <button class="btn btn-outlined btn-sm" onclick="scrollToToday()">定位今日</button>
         </div>
         <div class="gantt-legend">
-          <span><i class="legend-dot" style="background:#c2e7ff;border:1px solid #0b57d0;"></i>阶段</span>
+          ${effectiveGroupBy === 'category'
+            ? `<span><i class="legend-dot" style="background:#1a73e8;border:1.5px solid #0b57d0;"></i>父/子分类汇总条（点击展开明细）</span>`
+            : `<span><i class="legend-dot" style="background:#c2e7ff;border:1px solid #0b57d0;"></i>阶段</span>`}
           <span><i class="legend-dot" style="background:#4285f4;"></i>进行中</span>
           <span><i class="legend-dot" style="background:#1e8e3e;"></i>已完成</span>
           <span><i class="legend-dot" style="background:#d93025;"></i>逾期</span>
-          <span><i class="legend-diamond"></i>里程碑</span>
           <span style="color:#5f6368;">━━ 串行(FS)</span>
           <span style="color:#1a73e8;font-weight:600;">┄┄ 同步并行(SS)</span>
           <span style="color:#ea580c;font-weight:600;">┄┄ 联调汇合(FF)</span>
@@ -1410,9 +1842,28 @@ function renderGanttView() {
       </div>
 
       <div class="gantt-viewport" id="ganttViewport">
-        <div class="gantt-left">
-          <div class="gantt-left-head"><span>阶段 / 任务（点击可定位）</span><span>估 / 实</span></div>
+        <div class="gantt-left" style="width:308px;">
+          <div class="gantt-left-head">
+            <span>${effectiveGroupBy==='category'?'任务分类树 / 明细（点击展开）':'阶段 / 任务（点击可定位）'}</span>
+            <span>进度 / 估实</span>
+          </div>
           ${rows.map(r => {
+            if (r.kind === 'category') {
+              const cat = r.data;
+              const indent = 10 + r.depth * 18;
+              const isRoot = r.depth === 0;
+              const hasExpandable = r.hasChildren || r.directCount > 0;
+              const expandedIcon = !hasExpandable ? '•' : (r.showDirectTasks || (r.hasChildren && r.showSubCats && !r.directCount) ? '▾' : '▸');
+              return `<div class="gantt-left-row ${isRoot?'is-cat-root':'is-cat-sub'}"
+                           style="padding-left:${indent}px;border-left:3px solid ${cat.color};"
+                           onclick="toggleCategoryGanttNode('${cat.id}',${r.hasChildren},${r.directCount});${r.agg.start?`focusDate('${r.agg.start}')`:''}"
+                           title="${getCatFullPath(cat.id, activeNav) || cat.name}（点击展开/收起下属分类与任务）">
+                <button class="fold-btn" style="color:${cat.color};font-weight:700;" onclick="event.stopPropagation();toggleCategoryGanttNode('${cat.id}',${r.hasChildren},${r.directCount})">${expandedIcon}</button>
+                <span class="cat-dot" style="background:${cat.color};"></span>
+                <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${cat.name}</span>
+                <span class="tnum" style="font-size:11px;color:${cat.color};font-weight:700;flex-shrink:0;">${r.agg.count}项 · ${r.agg.avgProg}%</span>
+              </div>`;
+            }
             if (r.kind === 'phase') {
               const folded = collapsedPhases.has(r.data.id);
               return `<div class="gantt-left-row is-phase" onclick="focusDate('${r.data.start}')">
@@ -1432,8 +1883,9 @@ function renderGanttView() {
               </div>`;
             }
             const t = r.data;
-            return `<div class="gantt-left-row ${selectedTaskId===t.id?'selected':''}" onclick="selectTask('${t.id}');focusDate('${t.start}')">
-              <span class="dom-badge dom-${t.domain}" style="font-size:10px;padding:1px 5px;margin-left:14px;">${DOMAIN_LABELS[t.domain][0]}</span>
+            const tIndent = 14 + (r.depth || 1) * 14;
+            return `<div class="gantt-left-row ${selectedTaskId===t.id?'selected':''}" style="padding-left:${tIndent}px;" onclick="selectTask('${t.id}');focusDate('${t.start}')">
+              <span class="dom-badge dom-${t.domain}" style="font-size:10px;padding:1px 5px;">${DOMAIN_LABELS[t.domain][0]}</span>
               <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${t.title}">${t.title}</span>
               <span class="tnum" style="font-size:11px;color:${t.actHours>t.estHours?'var(--md-error)':'var(--md-on-surface-variant)'};">${t.estHours}/${t.actHours}h</span>
             </div>`;
@@ -1458,6 +1910,28 @@ function renderGanttView() {
               ${svgPaths}
             </svg>
             ${rows.map(r => {
+              if (r.kind === 'category') {
+                const cat = r.data;
+                const agg = r.agg;
+                if (!agg.start || !agg.end) {
+                  return `<div class="gantt-grid-row is-phase"></div>`;
+                }
+                const l = diffDays(originStr, agg.start) * pxPerDay;
+                const w = Math.max(14, (diffDays(agg.start, agg.end) + 1) * pxPerDay);
+                const isRoot = r.depth === 0;
+                const shortCat = w < 120;
+                const labelTxt = `${cat.name} · ${agg.avgProg}% (${agg.count}项 · ${agg.est}h)`;
+                return `<div class="gantt-grid-row ${isRoot?'is-phase':''}">
+                  <div class="gantt-cat-bar ${isRoot?'':'is-sub'}"
+                       style="left:${l}px;width:${w}px;background:${hexAlpha(cat.color, isRoot?0.18:0.12)};border:${isRoot?'1.8px':'1.3px'} solid ${cat.color};"
+                       onmouseenter="showCatTip(event,'${cat.id}')" onmousemove="moveTip(event)" onmouseleave="hideTip()"
+                       onclick="toggleCategoryGanttNode('${cat.id}',${r.hasChildren},${r.directCount})">
+                    <div class="gantt-cat-fill" style="width:${agg.avgProg}%;background:${hexAlpha(cat.color, isRoot?0.26:0.2)};"></div>
+                    ${!shortCat ? `<span class="gantt-cat-text" style="color:${cat.color};">${labelTxt}</span>` : ''}
+                  </div>
+                  ${shortCat ? `<div class="gantt-ext-label" style="left:${l+w+6}px;color:${cat.color};font-weight:700;" onclick="toggleCategoryGanttNode('${cat.id}',${r.hasChildren},${r.directCount})">${labelTxt}</div>` : ''}
+                </div>`;
+              }
               if (r.kind === 'phase') {
                 const ph = r.data;
                 const l = diffDays(originStr, ph.start) * pxPerDay;
@@ -1502,6 +1976,61 @@ function renderGanttView() {
   `;
 }
 
+function setGanttGroupBy(mode) { ganttGroupBy = mode; renderGanttView(); }
+function applyCatExpandPreset(preset) {
+  ganttExpandPreset = preset;
+  const projCats = getProjectCategories(activeNav);
+  collapsedCatChildren = new Set();
+  expandedCatTasks = new Set();
+  if (preset === 'roots') {
+    projCats.forEach(c => collapsedCatChildren.add(c.id));
+  } else if (preset === 'all') {
+    projCats.forEach(c => expandedCatTasks.add(c.id));
+    expandedCatTasks.add('__UNCAT__');
+  }
+  renderGanttView();
+}
+function toggleCategoryGanttNode(catId, hasChildren, directCount) {
+  ganttExpandPreset = '';
+  if (hasChildren) {
+    if (collapsedCatChildren.has(catId)) {
+      collapsedCatChildren.delete(catId);
+    } else if (directCount > 0 && !expandedCatTasks.has(catId)) {
+      expandedCatTasks.add(catId);
+    } else {
+      collapsedCatChildren.add(catId);
+      expandedCatTasks.delete(catId);
+    }
+  } else {
+    if (expandedCatTasks.has(catId)) expandedCatTasks.delete(catId);
+    else expandedCatTasks.add(catId);
+  }
+  renderGanttView();
+}
+function showCatTip(e, catId) {
+  const tip = document.getElementById('gTooltip');
+  const scoped = getScopedTasks();
+  let title, agg;
+  if (catId === '__UNCAT__') {
+    const uncat = scoped.filter(t => !t.categoryId);
+    title = '未分类任务';
+    agg = { count: uncat.length, est: uncat.reduce((s,t)=>s+t.estHours,0), act: uncat.reduce((s,t)=>s+t.actHours,0), avgProg: uncat.length?Math.round(uncat.reduce((s,t)=>s+t.progress,0)/uncat.length):0, start: uncat.map(t=>t.start).sort()[0], end: uncat.map(t=>t.end).sort().slice(-1)[0], overdueCount: uncat.filter(isOverdue).length };
+  } else {
+    title = getCatFullPath(catId, activeNav);
+    agg = aggregateCategorySubtree(catId, activeNav, scoped);
+  }
+  tip.innerHTML = `
+    <div style="font-weight:700;margin-bottom:4px;">🗂 ${title}</div>
+    <div class="tnum">聚合周期：${agg.start} ~ ${agg.end}（${diffDays(agg.start, agg.end)+1}天）</div>
+    <div class="tnum">包含任务：${agg.count} 项（含所有子分类）· 平均进度 ${agg.avgProg}%</div>
+    <div class="tnum">汇总工时：预计 ${agg.est}h / 实际 ${agg.act}h</div>
+    ${agg.overdueCount ? `<div style="color:#f28b82;font-weight:600;">⚠ 含 ${agg.overdueCount} 项逾期任务</div>` : ''}
+    <div style="opacity:0.8;margin-top:3px;">点击分类条即可展开/折叠下属明细</div>
+  `;
+  tip.style.display = 'block';
+  moveTip(e);
+}
+
 function setZoom(z) { ganttZoom = z; renderGanttView(); if (z === 'day' || z === 'week') setTimeout(scrollToToday, 30); }
 function togglePhaseFold(id) {
   if (collapsedPhases.has(id)) collapsedPhases.delete(id); else collapsedPhases.add(id);
@@ -1528,6 +2057,7 @@ function showTip(e, id) {
   const days = diffDays(t.start, t.end) + 1;
   tip.innerHTML = `
     <div style="font-weight:700;margin-bottom:4px;">${t.title}</div>
+    ${t.categoryId ? `<div style="color:#a8c7fa;">🗂 分类：${getCatFullPath(t.categoryId, t.projectId)}</div>` : ''}
     <div>领域：${DOMAIN_LABELS[t.domain]} · 执行人：<b>${t.assignee}</b></div>
     <div class="tnum">周期：${t.start} ~ ${t.end}（${days}天）</div>
     <div class="tnum">工时：预计 ${t.estHours}h / 实际 ${t.actHours}h · 进度 ${t.progress}%</div>
@@ -1637,6 +2167,13 @@ function renderDetailDrawer() {
     <div class="detail-body">
       ${permHtml}
       <div class="field"><label>任务标题</label><input value="${t.title}" ${full?'':'disabled'} onchange="updateTaskField('${t.id}','title',this.value)"/></div>
+      <div class="field">
+        <label>所属任务分类（父子分类树 · 甘特图按分类优先聚合）</label>
+        <select ${full?'':'disabled'} onchange="updateTaskField('${t.id}','categoryId',this.value)">
+          <option value="">-- 未分类 --</option>
+          ${getOrderedCategories(t.projectId).map(c => `<option value="${c.id}" ${t.categoryId===c.id?'selected':''}>${formatIndentedCat(c)}</option>`).join('')}
+        </select>
+      </div>
       <div class="field">
         <label>关联业务需求（产品经理 / 项目经理提出）</label>
         <select ${full?'':'disabled'} onchange="updateTaskField('${t.id}','reqId',this.value)">
@@ -1778,12 +2315,14 @@ function savePhaseEdit() {
   ph.status = document.getElementById('pmStatus').value;
   closeModal('phaseModal'); toast(`已更新「${ph.name}」时间`); renderAll();
 }
-function openNewTaskModal(presetReqId = '') {
+function openNewTaskModal(presetReqId = '', presetCatId = '') {
   const doms = getCreatableDomains(); if (!doms.length) return toast('权限不足');
   const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
   const proj = projects[pid];
   document.getElementById('ntDomain').innerHTML = doms.map(d=>`<option value="${d}">${DOMAIN_LABELS[d]}</option>`).join('');
   document.getElementById('ntPhase').innerHTML = (proj.type==='CONTRACT'?proj.phases:proj.milestones).map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
+  const orderedCats = getOrderedCategories(pid);
+  document.getElementById('ntCategory').innerHTML = `<option value="">-- 未分类 --</option>` + orderedCats.map(c => `<option value="${c.id}" ${c.id===presetCatId?'selected':''}>${formatIndentedCat(c)}</option>`).join('');
   const pReqs = requirements.filter(r => r.projectId === pid);
   document.getElementById('ntReq').innerHTML = `<option value="">-- 不关联需求 --</option>` + pReqs.map(r => `<option value="${r.id}" ${r.id===presetReqId?'selected':''}>[${r.code}] ${r.title}</option>`).join('');
   document.getElementById('ntTitle').value = '';
@@ -1792,9 +2331,11 @@ function openNewTaskModal(presetReqId = '') {
 function createTask() {
   const title = document.getElementById('ntTitle').value.trim(); if (!title) return toast('请输入标题');
   const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
+  const catId = document.getElementById('ntCategory').value || '';
   const id = 't' + (tasks.length + 1);
   tasks.push({
     id, projectId: pid, reqId: document.getElementById('ntReq').value || '',
+    categoryId: catId,
     phaseId: document.getElementById('ntPhase').value, title,
     domain: document.getElementById('ntDomain').value, assignee: document.getElementById('ntAssignee').value,
     priority: 'mid', status: '待开始', progress: 0,
@@ -1802,7 +2343,139 @@ function createTask() {
     estHours: Number(document.getElementById('ntEst').value) || 8, actHours: 0,
     deps: [], subtasks: [], comments: [], logs: [{ time: '刚刚', text: `${CURRENT_USER} 创建任务` }]
   });
-  selectedTaskId = id; closeModal('newTaskModal'); toast('任务已创建并关联需求'); renderAll();
+  if (catId) expandedCatTasks.add(catId);
+  selectedTaskId = id; closeModal('newTaskModal'); toast('任务已创建并归入分类'); renderAll();
+}
+
+/* Task Category Tree Manager Modal */
+function openCategoryModal(presetParentId = '') {
+  editingCatId = null;
+  selectedCatColor = '#1a73e8';
+  renderCategoryModal(presetParentId);
+  document.getElementById('catModal').classList.add('open');
+}
+function resetCatForm(presetParentId = '') {
+  editingCatId = null;
+  selectedCatColor = '#1a73e8';
+  renderCategoryModal(presetParentId);
+}
+function startCreateSubCategory(parentId) {
+  editingCatId = null;
+  const parent = categories.find(c => c.id === parentId);
+  selectedCatColor = parent ? parent.color : '#1a73e8';
+  renderCategoryModal(parentId);
+  document.getElementById('cmName').focus();
+}
+function startEditCategory(catId) {
+  const cat = categories.find(c => c.id === catId);
+  if (!cat) return;
+  editingCatId = catId;
+  selectedCatColor = cat.color || '#1a73e8';
+  renderCategoryModal(cat.parentId || '', cat.name);
+  document.getElementById('cmName').focus();
+}
+function renderCategoryModal(presetParentId = '', presetName = '') {
+  const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
+  const ordered = getOrderedCategories(pid);
+  const projCats = getProjectCategories(pid);
+  const canEdit = canManageCategories();
+  const projTasks = tasks.filter(t => t.projectId === pid);
+
+  const badge = document.getElementById('catPermBadge');
+  badge.className = 'm3-chip ' + (canEdit ? 'chip-ok' : 'chip-noncontract');
+  badge.textContent = canEdit ? '✓ 当前角色可新建 / 修改分类' : '👁 纯小组员只读查看';
+
+  document.getElementById('catFormBox').style.display = canEdit ? 'block' : 'none';
+  document.getElementById('catFormHeading').textContent = editingCatId ? '修改分类名称 / 层级 / 颜色' : (presetParentId ? '新建子分类' : '新建父分类 / 子分类');
+  document.getElementById('catFormCancelEdit').style.display = editingCatId ? 'inline-flex' : 'none';
+  document.getElementById('cmSubmitBtn').textContent = editingCatId ? '保存修改' : '+ 创建分类';
+  document.getElementById('cmName').value = presetName;
+
+  // Valid parent candidates (prevent cycle & keep total depth <= 3)
+  const excluded = editingCatId ? getCatDescendantIds(editingCatId, projCats) : new Set();
+  const selfSubH = editingCatId ? getCatSubtreeHeight(editingCatId, projCats) : 1;
+  const maxParentDepth = 3 - selfSubH - 1; // e.g., leaf (h=1) allows parent depth 0 or 1 (so child is depth 1 or 2)
+  const parentOpts = ordered.filter(c => !excluded.has(c.id) && c.depth <= maxParentDepth);
+  document.getElementById('cmParent').innerHTML = `<option value="">-- 无（作为一级父分类） --</option>`
+    + parentOpts.map(c => `<option value="${c.id}" ${c.id===presetParentId?'selected':''}>${formatIndentedCat(c)}（第${c.depth+1}级）</option>`).join('');
+
+  document.getElementById('cmSwatches').innerHTML = `<span style="font-size:11.5px;color:var(--md-on-surface-variant);">颜色：</span>` + CAT_SWATCHES.map(hex => `
+    <span class="color-swatch ${selectedCatColor===hex?'active':''}" style="background:${hex};" onclick="selectedCatColor='${hex}';renderCategoryModal(document.getElementById('cmParent').value,document.getElementById('cmName').value)"></span>
+  `).join('');
+
+  document.getElementById('catTreeList').innerHTML = ordered.length ? ordered.map(c => {
+    const agg = aggregateCategorySubtree(c.id, pid, projTasks);
+    const canDel = canDeleteCategory(c);
+    const lvlLabel = c.depth === 0 ? '一级' : (c.depth === 1 ? '二级' : '三级');
+    return `<div class="cat-mgr-row" style="margin-left:${c.depth*20}px;border-left:3.5px solid ${c.color};">
+      <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+        <span class="cat-dot" style="background:${c.color};"></span>
+        <b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.name}</b>
+        <span class="m3-chip" style="background:${hexAlpha(c.color,0.12)};color:${c.color};font-size:10px;padding:1px 6px;">${lvlLabel}</span>
+        <span class="tnum" style="font-size:11px;color:var(--md-on-surface-variant);">${agg.count}项 · ${agg.est}h</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+        ${(canEdit && c.depth < 2) ? `<button class="btn btn-outlined btn-sm" style="padding:2px 7px;font-size:11px;" onclick="startCreateSubCategory('${c.id}')">+ 子分类</button>` : ''}
+        ${canEdit ? `<button class="btn btn-outlined btn-sm" style="padding:2px 7px;font-size:11px;" onclick="startEditCategory('${c.id}')">修改</button>` : ''}
+        ${canDel ? `<button class="btn btn-outlined btn-sm" style="padding:2px 7px;font-size:11px;color:var(--md-error);" onclick="deleteCategoryItem('${c.id}')">删除</button>` : ''}
+      </div>
+    </div>`;
+  }).join('') : '<div style="padding:20px;text-align:center;color:var(--md-outline);font-size:12.5px;">暂无任务分类，请在上方创建第一个父分类</div>';
+}
+function saveCategoryForm() {
+  if (!canManageCategories()) return toast('权限不足：仅项目经理及各职能负责人可管理分类');
+  const pid = activeNav.startsWith('proj-') ? activeNav : 'proj-1';
+  const name = document.getElementById('cmName').value.trim();
+  const parentId = document.getElementById('cmParent').value || null;
+  if (!name) return toast('请输入分类名称');
+  const projCats = getProjectCategories(pid);
+
+  if (editingCatId) {
+    const cat = categories.find(c => c.id === editingCatId);
+    if (!cat) return;
+    if (parentId) {
+      const desc = getCatDescendantIds(editingCatId, projCats);
+      if (desc.has(parentId)) return toast('不能将分类移动到自身或其子分类下');
+      const newDepth = getCatDepth(parentId, projCats) + 1;
+      const subH = getCatSubtreeHeight(editingCatId, projCats);
+      if (newDepth + subH > 3) return toast('任务分类最多支持 3 级嵌套');
+    }
+    cat.name = name;
+    cat.parentId = parentId;
+    cat.color = selectedCatColor;
+    editingCatId = null;
+    toast(`已更新分类「${name}」`);
+  } else {
+    if (parentId && getCatDepth(parentId, projCats) >= 2) {
+      return toast('任务分类最多支持 3 级嵌套（父 → 子 → 细分类）');
+    }
+    const siblings = projCats.filter(c => (c.parentId || null) === parentId);
+    categories.push({
+      id: 'cat_' + Date.now().toString(36),
+      projectId: pid,
+      parentId,
+      name,
+      color: selectedCatColor,
+      sortOrder: siblings.length + 1,
+      createdBy: CURRENT_USER
+    });
+    toast(`已创建分类「${name}」`);
+  }
+  renderCategoryModal('');
+  renderAll();
+}
+function deleteCategoryItem(catId) {
+  const cat = categories.find(c => c.id === catId);
+  if (!cat || !canDeleteCategory(cat)) return toast('权限不足：仅 PM、产品经理或创建人可删除分类');
+  // Promote children up to deleted category's parentId & unassign tasks safely
+  categories.forEach(c => { if (c.parentId === catId) c.parentId = cat.parentId; });
+  tasks.forEach(t => { if (t.categoryId === catId) t.categoryId = ''; });
+  categories = categories.filter(c => c.id !== catId);
+  if (categoryFilter === catId) categoryFilter = 'ALL';
+  if (editingCatId === catId) editingCatId = null;
+  toast(`已删除「${cat.name}」（下级分类已安全上提，任务转为未分类）`);
+  renderCategoryModal('');
+  renderAll();
 }
 
 function renderReqsView() {
@@ -1879,8 +2552,8 @@ function openAdminModal() {
 function approveUser(id) { pendingUsers.find(x=>x.id===id).status='approved'; openAdminModal(); toast('已批准注册'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 function exportCSV() {
-  const rows = [['ID','标题','领域','执行人','状态','开始','截止','预计工时(h)','实际耗时(h)','偏差(h)','进度(%)']];
-  getScopedTasks().forEach(t => rows.push([t.id, t.title, DOMAIN_LABELS[t.domain], t.assignee, t.status, t.start, t.end, t.estHours, t.actHours, t.actHours-t.estHours, t.progress]));
+  const rows = [['ID','标题','任务分类','领域','执行人','状态','开始','截止','预计工时(h)','实际耗时(h)','偏差(h)','进度(%)']];
+  getScopedTasks().forEach(t => rows.push([t.id, t.title, t.categoryId ? getCatFullPath(t.categoryId, t.projectId) : '未分类', DOMAIN_LABELS[t.domain], t.assignee, t.status, t.start, t.end, t.estHours, t.actHours, t.actHours-t.estHours, t.progress]));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['\uFEFF'+rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n')], { type: 'text/csv;charset=utf-8;' }));
   a.download = `咚咚清单_工时导出.csv`; a.click(); toast('已导出 CSV');
