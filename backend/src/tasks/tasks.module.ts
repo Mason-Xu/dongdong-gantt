@@ -22,6 +22,7 @@ import {
   TaskKind,
   TaskPriority,
   TaskStatus,
+  TaskVisibility,
   User,
 } from '@prisma/client';
 import { Type } from 'class-transformer';
@@ -60,6 +61,10 @@ export class CreateTaskDto {
   @IsOptional()
   @IsString()
   projectId?: string | null;
+
+  @IsOptional()
+  @IsEnum(TaskVisibility)
+  visibility?: TaskVisibility;
 
   @IsOptional()
   @IsString()
@@ -152,6 +157,10 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   projectId?: string | null;
+
+  @IsOptional()
+  @IsEnum(TaskVisibility)
+  visibility?: TaskVisibility;
 
   @IsOptional()
   @IsString()
@@ -309,10 +318,22 @@ export class TasksService {
     };
   }
 
+  private isPrivateInbox(t: { projectId?: string | null; visibility?: TaskVisibility | null }) {
+    return !t.projectId && t.visibility !== 'TEAM';
+  }
+
+  private canManageTeamDaily(
+    t: { creatorId: string; assigneeId?: string | null },
+    user: User,
+  ) {
+    return Boolean(user.isSystemAdmin) || t.creatorId === user.id || t.assigneeId === user.id;
+  }
+
   private serializeTask(t: any) {
     return {
       id: t.id,
       projectId: t.projectId,
+      visibility: t.visibility ?? (t.projectId ? 'TEAM' : 'PRIVATE'),
       iterationId: t.iterationId,
       kind: t.kind,
       severity: t.severity,
@@ -366,6 +387,7 @@ export class TasksService {
     user: User,
     query: {
       scope?: string;
+      source?: string;
       projectId?: string;
       iterationId?: string;
       categoryId?: string;
@@ -381,39 +403,84 @@ export class TasksService {
   ) {
     const scope = query.scope || 'project';
     const where: any = { deletedAt: null };
-    const today = toDateOnly(todayDateStrCN())!;
+    const todayStr = todayDateStrCN();
+    const today = toDateOnly(todayStr)!;
+    const todayStartTs = startOfDayCN(todayStr);
+    const todayEndTs = endOfDayCN(todayStr);
     const next7 = new Date(today.getTime() + 7 * 86400000);
+
+    const projectTodayCond = {
+      projectId: { not: null },
+      project: { status: { not: 'ARCHIVED' } },
+      OR: [
+        { startDate: { lte: today }, endDate: { gte: today } },
+        { endDate: { lt: today }, status: { not: 'DONE' } },
+        { status: 'DONE', completedAt: { gte: todayStartTs, lte: todayEndTs } },
+      ],
+    };
+
+    const teamDailyTodayCond = {
+      projectId: null,
+      visibility: 'TEAM' as TaskVisibility,
+      OR: [
+        { startDate: { lte: today }, endDate: { gte: today } },
+        { startDate: null, endDate: null, status: { not: 'DONE' } },
+        { startDate: null, endDate: { gte: today } },
+        { startDate: { lte: today }, endDate: null, status: { not: 'DONE' } },
+        { endDate: { lt: today }, status: { not: 'DONE' } },
+        { status: 'DONE', completedAt: { gte: todayStartTs, lte: todayEndTs } },
+      ],
+    };
 
     if (scope === 'inbox') {
       where.projectId = null;
+      where.visibility = 'PRIVATE';
       where.creatorId = user.id;
+    } else if (scope === 'team_today') {
+      if (query.source === 'PROJECT') {
+        where.AND = [...(where.AND ?? []), projectTodayCond];
+      } else if (query.source === 'TEAM') {
+        where.AND = [...(where.AND ?? []), teamDailyTodayCond];
+      } else {
+        where.OR = [projectTodayCond, teamDailyTodayCond];
+      }
     } else if (scope === 'today') {
-      where.OR = [
-        {
-          projectId: null,
-          creatorId: user.id,
-          status: { not: 'DONE' },
-        },
-        {
-          projectId: { not: null },
-          OR: [
-            { startDate: { lte: today }, endDate: { gte: today } },
-            { endDate: { lt: today }, status: { not: 'DONE' } },
-          ],
-        },
-      ];
+      if (query.source === 'PROJECT') {
+        where.AND = [...(where.AND ?? []), projectTodayCond];
+      } else if (query.source === 'TEAM') {
+        where.AND = [...(where.AND ?? []), teamDailyTodayCond];
+      } else {
+        where.OR = [
+          {
+            projectId: null,
+            visibility: 'PRIVATE',
+            creatorId: user.id,
+            status: { not: 'DONE' },
+          },
+          teamDailyTodayCond,
+          projectTodayCond,
+        ];
+      }
     } else if (scope === 'next7days') {
-      where.projectId = { not: null };
-      where.startDate = { lte: next7 };
-      where.OR = [{ endDate: { gte: today } }, { status: { not: 'DONE' } }];
+      where.AND = [
+        ...(where.AND ?? []),
+        { OR: [{ projectId: { not: null } }, { projectId: null, visibility: 'TEAM' }] },
+        { startDate: { lte: next7 } },
+        { OR: [{ endDate: { gte: today } }, { status: { not: 'DONE' } }] },
+      ];
     } else if (scope === 'my') {
       where.OR = [
         { assigneeId: user.id, projectId: { not: null } },
-        { creatorId: user.id, projectId: null },
+        { assigneeId: user.id, projectId: null, visibility: 'TEAM' },
+        { creatorId: user.id, projectId: null, visibility: 'PRIVATE' },
       ];
     } else if (scope === 'history') {
       where.status = 'DONE';
-      where.OR = [{ projectId: { not: null } }, { projectId: null, creatorId: user.id }];
+      where.OR = [
+        { projectId: { not: null } },
+        { projectId: null, visibility: 'TEAM' },
+        { projectId: null, visibility: 'PRIVATE', creatorId: user.id },
+      ];
     } else if (query.projectId) {
       where.projectId = query.projectId;
     } else {
@@ -491,7 +558,7 @@ export class TasksService {
       include: this.taskInclude(),
     });
     if (!t) throw new NotFoundException('任务不存在');
-    if (!t.projectId && t.creatorId !== user.id) {
+    if (this.isPrivateInbox(t) && t.creatorId !== user.id) {
       throw new ForbiddenException('个人收集箱任务仅创建者本人可见');
     }
     return this.serializeTask(t);
@@ -500,10 +567,10 @@ export class TasksService {
   async listAuditLogs(taskId: string, user: User) {
     const task = await this.prisma.task.findFirst({
       where: { id: taskId, deletedAt: null },
-      select: { id: true, projectId: true, creatorId: true },
+      select: { id: true, projectId: true, visibility: true, creatorId: true },
     });
     if (!task) throw new NotFoundException('任务不存在');
-    if (!task.projectId && task.creatorId !== user.id) {
+    if (this.isPrivateInbox(task) && task.creatorId !== user.id) {
       throw new ForbiddenException('个人收集箱任务的变更记录仅创建者本人可见');
     }
 
@@ -531,6 +598,7 @@ export class TasksService {
     const kind: TaskKind = dto.kind ?? 'TASK';
     const domain: TaskDomain = dto.domain ?? 'GENERAL';
     const projectId = dto.projectId || null;
+    const visibility: TaskVisibility = projectId ? 'TEAM' : (dto.visibility ?? 'PRIVATE');
     let iterationId = projectId ? dto.iterationId || null : null;
 
     const startDate = toDateOnly(dto.startDate);
@@ -571,6 +639,7 @@ export class TasksService {
       const task = await tx.task.create({
         data: {
           projectId,
+          visibility,
           iterationId,
           kind,
           severity: kind === 'BUG' ? (dto.severity ?? 'P2') : null,
@@ -589,7 +658,11 @@ export class TasksService {
           endDate,
           estimatedHours: dto.estimatedHours ?? 0,
           actualHours: dto.actualHours ?? 0,
-          assigneeId: projectId ? (dto.assigneeId ?? null) : user.id,
+          assigneeId: projectId
+            ? (dto.assigneeId ?? null)
+            : visibility === 'TEAM'
+              ? (dto.assigneeId || user.id)
+              : user.id,
           creatorId: user.id,
           completedAt: status === 'DONE' ? new Date() : null,
         },
@@ -599,13 +672,22 @@ export class TasksService {
         taskId: task.id,
       });
 
+      const createdLabel =
+        kind === 'BUG'
+          ? ` Bug [${dto.severity ?? 'P2'}]`
+          : !projectId && visibility === 'TEAM'
+            ? '团队日常事务'
+            : !projectId
+              ? '个人待办'
+              : '任务';
+
       await tx.taskAuditLog.create({
         data: {
           taskId: task.id,
           actorId: user.id,
           action: 'CREATED',
-          changes: { kind, domain, estimatedHours: dto.estimatedHours ?? 0 },
-          summary: `${user.displayName} 创建了${kind === 'BUG' ? ` Bug [${dto.severity ?? 'P2'}]` : '任务'}「${task.title}」`,
+          changes: { kind, domain, visibility, estimatedHours: dto.estimatedHours ?? 0 },
+          summary: `${user.displayName} 创建了${createdLabel}「${task.title}」`,
         },
       });
 
@@ -632,13 +714,30 @@ export class TasksService {
     if (existing.projectId && dto.projectId !== undefined && dto.projectId !== existing.projectId) {
       throw new BadRequestException('不支持将项目内任务跨项目迁移或移回个人收集箱');
     }
+    if (existing.projectId && dto.visibility === 'PRIVATE') {
+      throw new BadRequestException('项目内任务不支持设为个人私密待办');
+    }
 
     const targetProjectId = existing.projectId ?? (dto.projectId ? dto.projectId : null);
+    const existingVisibility: TaskVisibility =
+      existing.visibility ?? (existing.projectId ? 'TEAM' : 'PRIVATE');
+    const nextVisibility: TaskVisibility = targetProjectId
+      ? 'TEAM'
+      : (dto.visibility ?? existingVisibility);
     const nextDomain = dto.domain ?? existing.domain;
 
     if (!existing.projectId) {
-      if (existing.creatorId !== user.id) {
-        throw new ForbiddenException('无权编辑他人的个人收集箱待办');
+      if (this.isPrivateInbox(existing)) {
+        if (existing.creatorId !== user.id) {
+          throw new ForbiddenException('无权编辑他人的个人收集箱待办');
+        }
+      } else {
+        if (!this.canManageTeamDaily(existing, user)) {
+          throw new ForbiddenException('仅创建人、执行人或管理员可编辑该团队日常事务');
+        }
+        if (nextVisibility === 'PRIVATE' && existing.creatorId !== user.id && !user.isSystemAdmin) {
+          throw new ForbiddenException('仅创建人或管理员可将团队日常事务转为个人私密');
+        }
       }
       if (targetProjectId) {
         const ctx = await this.projects.getPermContext(targetProjectId, user);
@@ -733,6 +832,17 @@ export class TasksService {
       track('实际耗时', 'actualHours', `${toNum(existing.actualHours)}h`, `${dto.actualHours}h`);
     }
     if (dto.domain !== undefined) track('领域', 'domain', existing.domain, dto.domain);
+    if (nextVisibility !== existingVisibility) {
+      track(
+        '可见范围',
+        'visibility',
+        existingVisibility === 'TEAM' ? '团队可见' : '个人私密',
+        nextVisibility === 'TEAM' ? '团队可见' : '个人私密',
+      );
+    }
+    if (targetProjectId !== existing.projectId) {
+      track('归属项目', 'projectId', existing.projectId ?? '无项目', targetProjectId ?? '无项目');
+    }
     if (dto.severity !== undefined) track('严重程度', 'severity', existing.severity, dto.severity);
     if (dto.assigneeId !== undefined) track('执行人ID', 'assigneeId', existing.assigneeId, dto.assigneeId);
     if (dto.iterationId !== undefined) track('所属迭代', 'iterationId', existing.iterationId, dto.iterationId);
@@ -747,6 +857,9 @@ export class TasksService {
         where: { id: taskId },
         data: {
           ...(dto.projectId !== undefined ? { projectId: targetProjectId } : {}),
+          ...(nextVisibility !== existingVisibility || dto.visibility !== undefined || dto.projectId !== undefined
+            ? { visibility: nextVisibility }
+            : {}),
           ...(targetProjectId === null
             ? {
                 iterationId: null,
@@ -777,7 +890,11 @@ export class TasksService {
           ...(dto.endDate !== undefined ? { endDate: nextEnd } : {}),
           ...(dto.estimatedHours !== undefined ? { estimatedHours: dto.estimatedHours } : {}),
           ...(dto.actualHours !== undefined ? { actualHours: dto.actualHours } : {}),
-          ...(dto.assigneeId !== undefined ? { assigneeId: dto.assigneeId || null } : {}),
+          ...(!targetProjectId && nextVisibility === 'PRIVATE'
+            ? { assigneeId: existing.creatorId }
+            : dto.assigneeId !== undefined
+              ? { assigneeId: dto.assigneeId || null }
+              : {}),
         },
       });
 
@@ -809,7 +926,11 @@ export class TasksService {
     if (!existing) throw new NotFoundException('任务不存在');
 
     if (!existing.projectId) {
-      if (existing.creatorId !== user.id) throw new ForbiddenException('无权移除他人收集箱待办');
+      if (this.isPrivateInbox(existing)) {
+        if (existing.creatorId !== user.id) throw new ForbiddenException('无权移除他人收集箱待办');
+      } else if (!this.canManageTeamDaily(existing, user)) {
+        throw new ForbiddenException('仅创建人、执行人或管理员可移除该团队日常事务');
+      }
     } else {
       const ctx = await this.projects.getPermContext(existing.projectId, user);
       const allow =
@@ -843,8 +964,12 @@ export class TasksService {
     if (!task) throw new NotFoundException('任务不存在');
 
     if (!task.projectId) {
-      if (task.creatorId !== user.id) {
-        throw new ForbiddenException('无权操作他人的个人收集箱子任务');
+      if (this.isPrivateInbox(task)) {
+        if (task.creatorId !== user.id) {
+          throw new ForbiddenException('无权操作他人的个人收集箱子任务');
+        }
+      } else if (!this.canManageTeamDaily(task, user)) {
+        throw new ForbiddenException('仅创建人、执行人或管理员可操作该日常事务子任务');
       }
     } else {
       const ctx = await this.projects.getPermContext(task.projectId, user);
@@ -876,8 +1001,12 @@ export class TasksService {
     const isRenaming = dto.title !== undefined && dto.title.trim() !== sub.title;
 
     if (!sub.task.projectId) {
-      if (sub.task.creatorId !== user.id) {
-        throw new ForbiddenException('无权操作他人的个人收集箱子任务');
+      if (this.isPrivateInbox(sub.task)) {
+        if (sub.task.creatorId !== user.id) {
+          throw new ForbiddenException('无权操作他人的个人收集箱子任务');
+        }
+      } else if (!this.canManageTeamDaily(sub.task, user)) {
+        throw new ForbiddenException('仅创建人、执行人或管理员可操作该日常事务子任务');
       }
     } else {
       const ctx = await this.projects.getPermContext(sub.task.projectId, user);
@@ -923,8 +1052,12 @@ export class TasksService {
     if (!sub || sub.task.deletedAt) throw new NotFoundException('子任务不存在');
 
     if (!sub.task.projectId) {
-      if (sub.task.creatorId !== user.id) {
-        throw new ForbiddenException('无权删除他人的个人收集箱子任务');
+      if (this.isPrivateInbox(sub.task)) {
+        if (sub.task.creatorId !== user.id) {
+          throw new ForbiddenException('无权删除他人的个人收集箱子任务');
+        }
+      } else if (!this.canManageTeamDaily(sub.task, user)) {
+        throw new ForbiddenException('仅创建人、执行人或管理员可删除该日常事务子任务');
       }
     } else {
       const ctx = await this.projects.getPermContext(sub.task.projectId, user);
@@ -1018,6 +1151,7 @@ export class TasksController {
   list(
     @CurrentUser() user: User,
     @Query('scope') scope?: string,
+    @Query('source') source?: string,
     @Query('projectId') projectId?: string,
     @Query('iterationId') iterationId?: string,
     @Query('categoryId') categoryId?: string,
@@ -1032,6 +1166,7 @@ export class TasksController {
   ) {
     return this.service.listTasks(user, {
       scope,
+      source,
       projectId,
       iterationId,
       categoryId,

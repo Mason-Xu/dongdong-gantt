@@ -25,7 +25,8 @@ import {
   useMediaQuery,
   useTheme,
 } from '@mui/material';
-import { apiFetch, downloadWithAuth } from '../api/client';
+import { apiFetch, downloadWithAuth, IS_DEMO_MODE } from '../api/client';
+import { getDemoUsersList, resetDemoData } from '../api/demoBackend';
 import { AdminUsersDialog } from '../components/admin/AdminUsersDialog';
 import { LongSpanGantt } from '../components/gantt/LongSpanGantt';
 import { MobileDualGantt } from '../components/gantt/MobileDualGantt';
@@ -38,7 +39,9 @@ import { ProjectStatsPanel } from '../components/project/ProjectStatsPanel';
 import { RequirementsBoard } from '../components/project/RequirementsBoard';
 import { TaskListBoard } from '../components/project/TaskListBoard';
 import { WeeklyReportPanel } from '../components/report/WeeklyReportPanel';
+import { NewTaskDialog, NewTaskMode } from '../components/task/NewTaskDialog';
 import { TaskDetailDrawer } from '../components/task/TaskDetailDrawer';
+import { TeamDailyBoard } from '../components/workspace/TeamDailyBoard';
 import { useAuth } from '../context/AuthContext';
 import {
   computeProjectPermissions,
@@ -52,25 +55,64 @@ import {
   RequirementInfo,
   TaskDomain,
   TaskInfo,
-  TaskPriority,
   UserInfo,
 } from '../types/models';
 import { formatIndentedCategoryLabel } from '../utils/categoryTree';
 import { localTodayStr } from '../utils/date';
 
-type NavKey = 'inbox' | 'today' | 'next7days' | 'my' | 'history' | 'weekly' | `proj:${string}`;
+type NavKey = 'team_today' | 'inbox' | 'today' | 'next7days' | 'my' | 'history' | 'weekly' | `proj:${string}`;
 type ProjectViewTab = 'reqs' | 'list' | 'gantt' | 'bugs' | 'stats';
 
+const NAV_STORAGE_KEY = 'dd_gantt_last_nav';
+const VALID_SMART_NAVS = new Set(['team_today', 'inbox', 'today', 'next7days', 'my', 'history', 'weekly']);
+const VALID_PROJ_VIEWS = new Set<ProjectViewTab>(['reqs', 'list', 'gantt', 'bugs', 'stats']);
+
+function parseInitialLocation(): { nav: NavKey; view: ProjectViewTab; taskId: string | null; hasUrlNav: boolean } {
+  const sp = new URLSearchParams(window.location.search);
+  const urlNav = sp.get('nav');
+  const urlView = sp.get('view') as ProjectViewTab | null;
+  const urlTask = sp.get('task');
+
+  let nav: NavKey = 'team_today';
+  let hasUrlNav = false;
+  if (urlNav && (VALID_SMART_NAVS.has(urlNav) || urlNav.startsWith('proj:'))) {
+    nav = urlNav as NavKey;
+    hasUrlNav = true;
+  } else {
+    try {
+      const saved = localStorage.getItem(NAV_STORAGE_KEY);
+      if (saved && (VALID_SMART_NAVS.has(saved) || saved.startsWith('proj:'))) {
+        nav = saved as NavKey;
+      }
+    } catch {
+      // ignore storage error
+    }
+  }
+
+  const view: ProjectViewTab = urlView && VALID_PROJ_VIEWS.has(urlView) ? urlView : 'gantt';
+  return { nav, view, taskId: urlTask || null, hasUrlNav };
+}
+
 export const MainWorkspacePage: React.FC = () => {
-  const { user, logout, refreshMe, loginWithToken } = useAuth();
+  const { user, logout, refreshMe, loginWithToken, switchDemoUser } = useAuth();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
 
+  const initialLoc = useMemo(() => parseInitialLocation(), []);
+
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [directory, setDirectory] = useState<UserInfo[]>([]);
-  const [nav, setNav] = useState<NavKey>('today');
-  const [mobileTab, setMobileTab] = useState<'today' | 'projects' | 'gantt' | 'profile'>('projects');
-  const [projView, setProjView] = useState<ProjectViewTab>('gantt');
+  const [nav, setNav] = useState<NavKey>(initialLoc.nav);
+  const [mobileTab, setMobileTab] = useState<'team' | 'today' | 'projects' | 'gantt' | 'profile'>(() =>
+    initialLoc.nav === 'team_today'
+      ? 'team'
+      : initialLoc.nav.startsWith('proj:')
+        ? initialLoc.view === 'gantt'
+          ? 'gantt'
+          : 'projects'
+        : 'today',
+  );
+  const [projView, setProjView] = useState<ProjectViewTab>(initialLoc.view);
   const [showArchivedNav, setShowArchivedNav] = useState(false);
   const [headerExpanded, setHeaderExpanded] = useState<boolean>(() => !isMobile);
 
@@ -82,6 +124,7 @@ export const MainWorkspacePage: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [domainFilter, setDomainFilter] = useState<TaskDomain | 'ALL'>('ALL');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('ALL');
+  const [sourceFilter, setSourceFilter] = useState<'ALL' | 'TEAM' | 'PROJECT'>('ALL');
   const [reqFilter, setReqFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE_ONLY' | 'DONE'>('ALL');
   const [keyword, setKeyword] = useState('');
@@ -106,11 +149,13 @@ export const MainWorkspacePage: React.FC = () => {
   const [allProjectReqs, setAllProjectReqs] = useState<RequirementInfo[]>([]);
   const [crossProjectReqs, setCrossProjectReqs] = useState<RequirementInfo[]>([]);
   const [hoursSummary, setHoursSummary] = useState<HoursSummary | null>(null);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(initialLoc.taskId);
   const [selectedTaskFallback, setSelectedTaskFallback] = useState<TaskInfo | null>(null);
 
   const didInitialNavRef = useRef(false);
   const loadSeqRef = useRef(0);
+  const fromPopStateRef = useRef(false);
+  const lastNavUrlRef = useRef<string>(`${initialLoc.nav}|${initialLoc.view}`);
 
   // Dialogs
   const [adminOpen, setAdminOpen] = useState(false);
@@ -118,6 +163,10 @@ export const MainWorkspacePage: React.FC = () => {
   const [catManagerOpen, setCatManagerOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [newTaskMode, setNewTaskMode] = useState<NewTaskMode>('TEAM');
+  const [newTaskPresetReq, setNewTaskPresetReq] = useState<RequirementInfo | undefined>(undefined);
+  const [newTaskPresetCatId, setNewTaskPresetCatId] = useState<string | undefined>(undefined);
+  const [newTaskPresetAssigneeId, setNewTaskPresetAssigneeId] = useState<string | undefined>(undefined);
   const [profileOpen, setProfileOpen] = useState(false);
   const [submittingDialog, setSubmittingDialog] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -129,24 +178,58 @@ export const MainWorkspacePage: React.FC = () => {
   const [npStart, setNpStart] = useState(localTodayStr());
   const [npEnd, setNpEnd] = useState(localTodayStr(180));
 
-  // New Task form
-  const [ntTitle, setNtTitle] = useState('');
-  const [ntDomain, setNtDomain] = useState<TaskDomain>('FRONTEND');
-  const [ntPhaseId, setNtPhaseId] = useState('');
-  const [ntMilestoneId, setNtMilestoneId] = useState('');
-  const [ntIterationId, setNtIterationId] = useState('');
-  const [ntCategoryId, setNtCategoryId] = useState('');
-  const [ntReqId, setNtReqId] = useState('');
-  const [ntAssigneeId, setNtAssigneeId] = useState('');
-  const [ntPriority, setNtPriority] = useState<TaskPriority>('MEDIUM');
-  const [ntStart, setNtStart] = useState(localTodayStr());
-  const [ntEnd, setNtEnd] = useState(localTodayStr(14));
-  const [ntEst, setNtEst] = useState(16);
-
   // Profile form
   const [profName, setProfName] = useState(user?.displayName || '');
   const [oldPw, setOldPw] = useState('');
   const [newPw, setNewPw] = useState('');
+
+  // Sync URL query params (pushState on view changes for real Back/Forward, replaceState for task drawer)
+  useEffect(() => {
+    try {
+      localStorage.setItem(NAV_STORAGE_KEY, nav);
+    } catch {
+      // ignore storage error
+    }
+    const sp = new URLSearchParams();
+    sp.set('nav', nav);
+    if (nav.startsWith('proj:')) sp.set('view', projView);
+    if (selectedTaskId) sp.set('task', selectedTaskId);
+    const nextSearch = `?${sp.toString()}`;
+    const nextUrl = `${window.location.pathname}${nextSearch}`;
+    const navSignature = `${nav}|${nav.startsWith('proj:') ? projView : ''}`;
+    const navChanged = navSignature !== lastNavUrlRef.current;
+    lastNavUrlRef.current = navSignature;
+
+    if (window.location.search !== nextSearch) {
+      if (navChanged && !fromPopStateRef.current) {
+        window.history.pushState(null, '', nextUrl);
+      } else {
+        window.history.replaceState(null, '', nextUrl);
+      }
+    }
+    fromPopStateRef.current = false;
+  }, [nav, projView, selectedTaskId]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      fromPopStateRef.current = true;
+      const loc = parseInitialLocation();
+      setNav(loc.nav);
+      setProjView(loc.view);
+      setSelectedTaskId(loc.taskId);
+      setMobileTab(
+        loc.nav === 'team_today'
+          ? 'team'
+          : loc.nav.startsWith('proj:')
+            ? loc.view === 'gantt'
+              ? 'gantt'
+              : 'projects'
+            : 'today',
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const activeProjectId = nav.startsWith('proj:') ? nav.slice(5) : null;
   const activeProject = useMemo(
@@ -173,12 +256,15 @@ export const MainWorkspacePage: React.FC = () => {
     setDirectory(uList);
     if (!didInitialNavRef.current) {
       didInitialNavRef.current = true;
-      if (pList.length > 0) {
-        const firstActive = pList.find((p) => p.status !== 'ARCHIVED') || pList[0];
-        setNav(`proj:${firstActive.id}`);
+      // If restored nav references a deleted/nonexistent project, safely fall back to team_today
+      if (initialLoc.nav.startsWith('proj:')) {
+        const pid = initialLoc.nav.slice(5);
+        if (!pList.some((p) => p.id === pid)) {
+          setNav('team_today');
+        }
       }
     }
-  }, []);
+  }, [initialLoc.nav]);
 
   const loadWorkspaceData = useCallback(async () => {
     if (!user) return;
@@ -237,7 +323,11 @@ export const MainWorkspacePage: React.FC = () => {
       const qs = new URLSearchParams({
         scope: nav,
         domain: domainFilter,
+        assigneeId: assigneeFilter,
         status: nav === 'history' ? 'DONE' : statusFilter,
+        ...((nav === 'team_today' || nav === 'today') && sourceFilter !== 'ALL'
+          ? { source: sourceFilter }
+          : {}),
         ...(debouncedKeyword.trim() ? { q: debouncedKeyword.trim() } : {}),
       });
       const tList = await apiFetch<TaskInfo[]>(`/tasks?${qs.toString()}`);
@@ -256,6 +346,7 @@ export const MainWorkspacePage: React.FC = () => {
     categoryFilter,
     domainFilter,
     assigneeFilter,
+    sourceFilter,
     reqFilter,
     statusFilter,
     debouncedKeyword,
@@ -270,6 +361,27 @@ export const MainWorkspacePage: React.FC = () => {
   useEffect(() => {
     loadWorkspaceData().catch((e) => setToastMsg(e.message));
   }, [loadWorkspaceData]);
+
+  // If URL opens a direct ?task=<id> link not in the current list, fetch it directly
+  useEffect(() => {
+    if (!selectedTaskId || !user) return;
+    const inList =
+      tasks.some((t) => t.id === selectedTaskId) ||
+      allProjectTasks.some((t) => t.id === selectedTaskId) ||
+      selectedTaskFallback?.id === selectedTaskId;
+    if (inList) return;
+    let cancelled = false;
+    apiFetch<TaskInfo>(`/tasks/${selectedTaskId}`)
+      .then((t) => {
+        if (!cancelled) setSelectedTaskFallback(t);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedTaskId(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTaskId, user, tasks, allProjectTasks, selectedTaskFallback]);
 
   const selectedTask = useMemo(() => {
     if (!selectedTaskId) return null;
@@ -319,6 +431,7 @@ export const MainWorkspacePage: React.FC = () => {
     setSelectedTaskFallback(null);
     setDomainFilter('ALL');
     setAssigneeFilter('ALL');
+    setSourceFilter('ALL');
     setReqFilter('ALL');
     setKeyword('');
     setStatusFilter('ALL');
@@ -332,40 +445,28 @@ export const MainWorkspacePage: React.FC = () => {
     setCategoryFilter('ALL');
     setDomainFilter('ALL');
     setAssigneeFilter('ALL');
+    setSourceFilter('ALL');
     setReqFilter('ALL');
     setKeyword('');
     setReqKeyword('');
   };
 
-  const openNewTaskDialog = (presetReq?: RequirementInfo, presetCategoryId?: string) => {
-    setNtStart(localTodayStr());
-    setNtEnd(localTodayStr(14));
-    if (activeProject) {
-      if (perms.creatableDomains.length === 0) {
-        setToastMsg('当前角色仅可提交联调 Bug 或个人收集箱待办；新建研发任务需项目经理或领域负责人权限');
-        return;
-      }
-      setNtDomain(perms.creatableDomains[0]);
-      setNtPhaseId(presetReq?.phaseId || activeProject.phases[2]?.id || activeProject.phases[0]?.id || '');
-      setNtMilestoneId(presetReq?.milestoneId || activeProject.milestones[0]?.id || '');
-      setNtIterationId(
-        presetReq?.iterationId ||
-          (selectedIterationId !== 'ALL' && selectedIterationId !== 'UNASSIGNED'
-            ? selectedIterationId
-            : activeProject.iterations[0]?.id || ''),
-      );
-      setNtCategoryId(
-        presetCategoryId ??
-          (categoryFilter !== 'ALL' && categoryFilter !== 'UNASSIGNED' ? categoryFilter : ''),
-      );
-      setNtReqId(presetReq?.id || '');
-      setNtAssigneeId(user?.id || '');
-    } else {
-      setNtDomain('GENERAL');
-      setNtCategoryId('');
-      setNtReqId('');
-    }
-    setNtTitle('');
+  const openNewTaskDialog = (opts?: {
+    mode?: NewTaskMode;
+    presetReq?: RequirementInfo;
+    presetCategoryId?: string;
+    presetAssigneeId?: string;
+  }) => {
+    const fallbackMode: NewTaskMode =
+      activeProject && activeProject.status !== 'ARCHIVED' && perms.creatableDomains.length > 0
+        ? 'PROJECT'
+        : nav === 'inbox'
+          ? 'PRIVATE'
+          : 'TEAM';
+    setNewTaskMode(opts?.mode ?? fallbackMode);
+    setNewTaskPresetReq(opts?.presetReq);
+    setNewTaskPresetCatId(opts?.presetCategoryId);
+    setNewTaskPresetAssigneeId(opts?.presetAssigneeId);
     setNewTaskOpen(true);
   };
 
@@ -396,40 +497,6 @@ export const MainWorkspacePage: React.FC = () => {
     }
   };
 
-  const handleCreateTask = async () => {
-    if (submittingDialog || !ntTitle.trim()) return;
-    setSubmittingDialog(true);
-    try {
-      const created = await apiFetch<TaskInfo>('/tasks', {
-        method: 'POST',
-        body: JSON.stringify({
-          projectId: activeProject ? activeProject.id : null,
-          iterationId: activeProject ? ntIterationId || null : null,
-          categoryId: activeProject ? ntCategoryId || null : null,
-          requirementId: activeProject ? ntReqId || null : null,
-          phaseId: activeProject?.type === 'CONTRACT' ? ntPhaseId || null : null,
-          milestoneId: activeProject?.type === 'NON_CONTRACT' ? ntMilestoneId || null : null,
-          kind: 'TASK',
-          title: ntTitle.trim(),
-          domain: activeProject ? ntDomain : 'GENERAL',
-          priority: ntPriority,
-          assigneeId: activeProject ? ntAssigneeId || null : user?.id,
-          startDate: ntStart || null,
-          endDate: ntEnd || null,
-          estimatedHours: ntEst,
-        }),
-      });
-      setNewTaskOpen(false);
-      await loadWorkspaceData();
-      handleSelectTask(created);
-      setToastMsg(activeProject ? '任务已创建并同步甘特图' : '已存入您的个人收集箱');
-    } catch (e: any) {
-      setToastMsg(e.message);
-    } finally {
-      setSubmittingDialog(false);
-    }
-  };
-
   const handleExportCsv = async () => {
     if (!activeProject) return;
     try {
@@ -449,9 +516,11 @@ export const MainWorkspacePage: React.FC = () => {
   const filteredBugs = tasks.filter((t) => t.kind === 'BUG');
 
   // Mobile Tab Routing Helper
-  const handleMobileTabChange = (nextTab: 'today' | 'projects' | 'gantt' | 'profile') => {
+  const handleMobileTabChange = (nextTab: 'team' | 'today' | 'projects' | 'gantt' | 'profile') => {
     setMobileTab(nextTab);
-    if (nextTab === 'today') {
+    if (nextTab === 'team') {
+      switchNav('team_today');
+    } else if (nextTab === 'today') {
       switchNav('today');
     } else if (nextTab === 'projects' || nextTab === 'gantt') {
       if (!activeProjectId && projects.length > 0) {
@@ -466,12 +535,89 @@ export const MainWorkspacePage: React.FC = () => {
     isMobile &&
     mobileTab !== 'profile' &&
     nav !== 'weekly' &&
-    nav !== 'history' &&
-    !(activeProject && activeProject.status === 'ARCHIVED') &&
-    (!activeProject || perms.creatableDomains.length > 0);
+    nav !== 'history';
 
   return (
     <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', bgcolor: 'background.default' }}>
+      {/* Zero-DB Interactive Demo Banner (PC & Mobile) */}
+      {IS_DEMO_MODE && (
+        <Box
+          sx={{
+            bgcolor: '#0b57d0',
+            color: '#fff',
+            px: { xs: 1.2, md: 2 },
+            py: 0.65,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1,
+            flexShrink: 0,
+            overflowX: 'auto',
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.7, flexShrink: 0 }}>
+            <Chip
+              size="small"
+              label={isMobile ? '演示模式' : '无数据库演示版 · PC/手机全功能'}
+              sx={{ bgcolor: 'rgba(255,255,255,0.2)', color: '#fff', height: 22, fontSize: 11, fontWeight: 700 }}
+            />
+            {!isMobile && (
+              <Typography variant="caption" sx={{ opacity: 0.9, whiteSpace: 'nowrap' }}>
+                切换体验视角：
+              </Typography>
+            )}
+            {getDemoUsersList().map((du) => {
+              const active = user?.id === du.id;
+              return (
+                <Chip
+                  key={du.id}
+                  size="small"
+                  label={`${du.isSystemAdmin ? '👔' : '👤'} ${du.displayName}`}
+                  onClick={async () => {
+                    await switchDemoUser(du.id);
+                    setSelectedTaskId(null);
+                    setSelectedTaskFallback(null);
+                    setToastMsg(`已切换为「${du.displayName}」视角`);
+                  }}
+                  sx={{
+                    height: 22,
+                    fontSize: 11,
+                    cursor: 'pointer',
+                    bgcolor: active ? '#fff' : 'rgba(255,255,255,0.14)',
+                    color: active ? '#0b57d0' : '#fff',
+                    fontWeight: active ? 700 : 500,
+                    '&:hover': { bgcolor: active ? '#fff' : 'rgba(255,255,255,0.26)' },
+                  }}
+                />
+              );
+            })}
+          </Box>
+          <Button
+            size="small"
+            onClick={async () => {
+              resetDemoData();
+              await loadProjectsAndUsers();
+              await loadWorkspaceData();
+              setSelectedTaskId(null);
+              setSelectedTaskFallback(null);
+              setToastMsg('演示数据已重置为初始状态');
+            }}
+            sx={{
+              color: '#fff',
+              borderColor: 'rgba(255,255,255,0.45)',
+              fontSize: 11,
+              py: 0.15,
+              px: 1,
+              minWidth: 'auto',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+            variant="outlined"
+          >
+            重置数据
+          </Button>
+        </Box>
+      )}
       <Box sx={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
         {/* PC Left Navigation Drawer */}
         {!isMobile && (
@@ -517,10 +663,11 @@ export const MainWorkspacePage: React.FC = () => {
 
             <List dense disablePadding>
               {[
-                { key: 'inbox' as NavKey, label: '📥 个人收集箱 (私密)' },
+                { key: 'team_today' as NavKey, label: '👥 团队今日动态' },
                 { key: 'today' as NavKey, label: '📅 今天 & 逾期预警' },
-                { key: 'next7days' as NavKey, label: '🗓 最近 7 天排期' },
                 { key: 'my' as NavKey, label: '👤 我负责的任务/Bug' },
+                { key: 'next7days' as NavKey, label: '🗓 最近 7 天排期' },
+                { key: 'inbox' as NavKey, label: '📥 个人收集箱 (私密)' },
                 { key: 'weekly' as NavKey, label: '📝 本周工作周报' },
                 { key: 'history' as NavKey, label: '🏛 已完成历史台账' },
               ].map((item) => (
@@ -782,6 +929,7 @@ export const MainWorkspacePage: React.FC = () => {
                         {activeProject
                           ? activeProject.name
                           : {
+                              team_today: '👥 团队今日动态（项目 + 无项目日常）',
                               inbox: '📥 个人收集箱（仅自己可见）',
                               today: '📅 今天 & 逾期预警',
                               next7days: '🗓 最近 7 天排期',
@@ -847,11 +995,20 @@ export const MainWorkspacePage: React.FC = () => {
                         </Button>
                       </>
                     )}
+                    {!isMobile && nav === 'team_today' && (
+                      <Button
+                        size="small"
+                        variant="contained"
+                        sx={{ bgcolor: '#00695c', '&:hover': { bgcolor: '#004d40' } }}
+                        onClick={() => openNewTaskDialog({ mode: 'TEAM' })}
+                      >
+                        + 记日常事务
+                      </Button>
+                    )}
                     {!isMobile && nav !== 'weekly' && nav !== 'history' && (
                       <Button
                         size="small"
                         variant="contained"
-                        disabled={Boolean(activeProject && perms.creatableDomains.length === 0)}
                         onClick={() => openNewTaskDialog()}
                       >
                         + 新建任务
@@ -959,27 +1116,53 @@ export const MainWorkspacePage: React.FC = () => {
                     {((!activeProject && nav !== 'weekly') ||
                       (activeProject && projView !== 'reqs' && projView !== 'stats')) && (
                       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.7, flexWrap: 'wrap' }}>
-                          {(['ALL', 'PRODUCT', 'UI', 'FRONTEND', 'BACKEND', 'INTEGRATION', 'GENERAL'] as const).map(
-                            (d) => (
-                              <Chip
-                                key={d}
-                                size="small"
-                                label={d === 'ALL' ? '全部领域' : DOMAIN_STYLE[d].label}
-                                color={domainFilter === d ? 'primary' : 'default'}
-                                variant={domainFilter === d ? 'filled' : 'outlined'}
-                                onClick={() => setDomainFilter(d)}
-                              />
-                            ),
-                          )}
-                          {assigneeFilter !== 'ALL' && (
-                            <Chip
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
+                          {(nav === 'team_today' || nav === 'today') && (
+                            <ToggleButtonGroup
                               size="small"
-                              color="primary"
-                              label="人员筛选 ✕"
-                              onClick={() => setAssigneeFilter('ALL')}
-                            />
+                              exclusive
+                              value={sourceFilter}
+                              onChange={(_, v) => v && setSourceFilter(v)}
+                              sx={{ bgcolor: '#fff', '& .MuiToggleButton-root': { py: 0.25, px: 1.1, fontSize: 11.5 } }}
+                            >
+                              <ToggleButton value="ALL">全部事项</ToggleButton>
+                              <ToggleButton value="TEAM">🏢 仅日常事务</ToggleButton>
+                              <ToggleButton value="PROJECT">📁 仅项目任务</ToggleButton>
+                            </ToggleButtonGroup>
                           )}
+
+                          <TextField
+                            select
+                            size="small"
+                            value={domainFilter}
+                            onChange={(e) => setDomainFilter(e.target.value as TaskDomain | 'ALL')}
+                            sx={{ minWidth: 115, '& .MuiSelect-select': { py: 0.4, fontSize: 12 } }}
+                          >
+                            <MenuItem value="ALL">全部领域</MenuItem>
+                            {(['PRODUCT', 'UI', 'FRONTEND', 'BACKEND', 'INTEGRATION', 'GENERAL'] as const).map((d) => (
+                              <MenuItem key={d} value={d}>
+                                {DOMAIN_STYLE[d].label}
+                              </MenuItem>
+                            ))}
+                          </TextField>
+
+                          {nav !== 'inbox' && nav !== 'my' && (
+                            <TextField
+                              select
+                              size="small"
+                              value={assigneeFilter}
+                              onChange={(e) => setAssigneeFilter(e.target.value)}
+                              sx={{ minWidth: 125, '& .MuiSelect-select': { py: 0.4, fontSize: 12 } }}
+                            >
+                              <MenuItem value="ALL">👤 全部成员</MenuItem>
+                              {directory.map((u) => (
+                                <MenuItem key={u.id} value={u.id}>
+                                  {u.displayName}
+                                </MenuItem>
+                              ))}
+                            </TextField>
+                          )}
+
                           {reqFilter !== 'ALL' && (
                             <Chip
                               size="small"
@@ -1007,7 +1190,7 @@ export const MainWorkspacePage: React.FC = () => {
                           )}
                           <TextField
                             size="small"
-                            placeholder="搜索任务/历史记录..."
+                            placeholder="搜索任务/日常事务..."
                             value={keyword}
                             onChange={(e) => setKeyword(e.target.value)}
                             sx={{ width: 170, '& .MuiInputBase-input': { py: 0.4, fontSize: 12 } }}
@@ -1050,6 +1233,21 @@ export const MainWorkspacePage: React.FC = () => {
               <Box sx={{ flex: { xs: 'none', md: 1 }, overflow: { xs: 'visible', md: 'auto' }, p: { xs: 1.2, md: 2.2 }, pb: { xs: 12, md: 4 } }}>
                 {nav === 'weekly' ? (
                   <WeeklyReportPanel projects={projects} onNotify={setToastMsg} />
+                ) : nav === 'team_today' ? (
+                  <TeamDailyBoard
+                    tasks={tasks}
+                    users={directory}
+                    selectedTaskId={selectedTaskId}
+                    selectedAssigneeId={assigneeFilter}
+                    canCheckTask={(t) => getTaskPerms(t).canUpdateExecution(t)}
+                    canDirectCloseBug={(t) => getTaskPerms(t).canVerifyOrCloseBug(t)}
+                    onSelectTask={handleSelectTask}
+                    onQuickCreateDaily={(uid) =>
+                      openNewTaskDialog({ mode: 'TEAM', presetAssigneeId: uid })
+                    }
+                    onChanged={loadWorkspaceData}
+                    onNotify={setToastMsg}
+                  />
                 ) : !activeProject ? (
                   <TaskListBoard
                     project={null}
@@ -1076,7 +1274,7 @@ export const MainWorkspacePage: React.FC = () => {
                     onStatusScopeChange={setReqStatusScope}
                     onSearchChange={setReqKeyword}
                     onSelectTask={handleSelectTask}
-                    onDecomposeTask={(req) => openNewTaskDialog(req)}
+                    onDecomposeTask={(req) => openNewTaskDialog({ mode: 'PROJECT', presetReq: req })}
                     onFocusInGantt={(reqId) => {
                       setReqFilter(reqId);
                       setProjView('gantt');
@@ -1164,6 +1362,7 @@ export const MainWorkspacePage: React.FC = () => {
             onChange={(_, v) => handleMobileTabChange(v)}
             sx={{ borderTop: '1px solid', borderColor: 'divider', bgcolor: '#f0f4f9', flexShrink: 0 }}
           >
+            <BottomNavigationAction value="team" label="团队" icon={<span>👥</span>} />
             <BottomNavigationAction value="today" label="今日" icon={<span>📅</span>} />
             <BottomNavigationAction value="projects" label="项目" icon={<span>📁</span>} />
             <BottomNavigationAction value="gantt" label="甘特" icon={<span>📊</span>} />
@@ -1176,6 +1375,8 @@ export const MainWorkspacePage: React.FC = () => {
       <TaskDetailDrawer
         task={selectedTask}
         project={selectedTaskProject}
+        projects={projects}
+        currentUser={user}
         allProjectTasks={activeProject ? allProjectTasks : []}
         requirements={activeProject ? allProjectReqs : crossProjectReqs}
         users={directory}
@@ -1183,7 +1384,11 @@ export const MainWorkspacePage: React.FC = () => {
         canFullEdit={
           selectedTask
             ? !selectedTask.projectId
-              ? selectedTask.creatorId === user?.id
+              ? selectedTask.visibility === 'TEAM'
+                ? Boolean(user?.isSystemAdmin) ||
+                  selectedTask.creatorId === user?.id ||
+                  selectedTask.assigneeId === user?.id
+                : selectedTask.creatorId === user?.id
               : selectedTaskPerms.canManageDomain(selectedTask.domain)
             : false
         }
@@ -1195,7 +1400,12 @@ export const MainWorkspacePage: React.FC = () => {
           setSelectedTaskId(null);
           setSelectedTaskFallback(null);
         }}
-        onUpdated={loadWorkspaceData}
+        onUpdated={(updatedTask) => {
+          if (updatedTask) {
+            setSelectedTaskFallback(updatedTask);
+          }
+          void loadWorkspaceData();
+        }}
         onNotify={setToastMsg}
       />
 
@@ -1213,7 +1423,9 @@ export const MainWorkspacePage: React.FC = () => {
           canDeleteCategory={perms.canDeleteCategory}
           onClose={() => setCatManagerOpen(false)}
           onChanged={loadWorkspaceData}
-          onCreateTaskInCategory={(catId) => openNewTaskDialog(undefined, catId)}
+          onCreateTaskInCategory={(catId) =>
+            openNewTaskDialog({ mode: 'PROJECT', presetCategoryId: catId })
+          }
           onNotify={setToastMsg}
         />
       )}
@@ -1283,176 +1495,26 @@ export const MainWorkspacePage: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      {/* New Task Dialog */}
-      <Dialog open={newTaskOpen} onClose={() => setNewTaskOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ fontWeight: 700 }}>
-          {activeProject ? `新建研发任务 · ${activeProject.name}` : '新建个人收集箱待办'}
-        </DialogTitle>
-        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.8, pt: '12px !important' }}>
-          <TextField
-            label="任务标题"
-            size="small"
-            required
-            fullWidth
-            value={ntTitle}
-            onChange={(e) => setNtTitle(e.target.value)}
-          />
-          {activeProject && (
-            <>
-              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
-                <TextField
-                  select
-                  label="所属领域（受当前角色权限约束）"
-                  size="small"
-                  value={ntDomain}
-                  onChange={(e) => setNtDomain(e.target.value as TaskDomain)}
-                >
-                  {perms.creatableDomains.map((d) => (
-                    <MenuItem key={d} value={d}>
-                      {DOMAIN_STYLE[d].label}
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                <TextField
-                  select
-                  label="所属迭代"
-                  size="small"
-                  value={ntIterationId}
-                  onChange={(e) => setNtIterationId(e.target.value)}
-                >
-                  <MenuItem value="">未分配迭代</MenuItem>
-                  {activeProject.iterations.map((it) => (
-                    <MenuItem key={it.id} value={it.id}>
-                      {it.name}
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                <TextField
-                  select
-                  label="任务父子分类（选填）"
-                  size="small"
-                  value={ntCategoryId}
-                  onChange={(e) => setNtCategoryId(e.target.value)}
-                >
-                  <MenuItem value="">未分类</MenuItem>
-                  {(activeProject.categories || []).map((c) => (
-                    <MenuItem key={c.id} value={c.id}>
-                      {formatIndentedCategoryLabel(c)}
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                <TextField
-                  select
-                  label="关联业务需求（选填）"
-                  size="small"
-                  value={ntReqId}
-                  onChange={(e) => setNtReqId(e.target.value)}
-                >
-                  <MenuItem value="">无关联需求</MenuItem>
-                  {allProjectReqs.map((r) => (
-                    <MenuItem key={r.id} value={r.id}>
-                      [{r.code}] {r.title}
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                {activeProject.type === 'CONTRACT' ? (
-                  <TextField
-                    select
-                    label="所属项目阶段"
-                    size="small"
-                    value={ntPhaseId}
-                    onChange={(e) => setNtPhaseId(e.target.value)}
-                  >
-                    {activeProject.phases.map((ph) => (
-                      <MenuItem key={ph.id} value={ph.id}>
-                        {ph.stepOrder}. {ph.name}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                ) : (
-                  <TextField
-                    select
-                    label="关联项目节点"
-                    size="small"
-                    value={ntMilestoneId}
-                    onChange={(e) => setNtMilestoneId(e.target.value)}
-                  >
-                    <MenuItem value="">无</MenuItem>
-                    {activeProject.milestones.map((ms) => (
-                      <MenuItem key={ms.id} value={ms.id}>
-                        {ms.name}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                )}
-
-                <TextField
-                  select
-                  label="指派执行人"
-                  size="small"
-                  value={ntAssigneeId}
-                  onChange={(e) => setNtAssigneeId(e.target.value)}
-                >
-                  <MenuItem value="">暂不指派</MenuItem>
-                  {directory.map((u) => (
-                    <MenuItem key={u.id} value={u.id}>
-                      {u.displayName} (@{u.username})
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                <TextField
-                  select
-                  label="优先级"
-                  size="small"
-                  value={ntPriority}
-                  onChange={(e) => setNtPriority(e.target.value as TaskPriority)}
-                >
-                  <MenuItem value="HIGH">高优先级</MenuItem>
-                  <MenuItem value="MEDIUM">中优先级</MenuItem>
-                  <MenuItem value="LOW">低优先级</MenuItem>
-                </TextField>
-              </Box>
-            </>
-          )}
-
-          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 1.5 }}>
-            <TextField
-              label="计划开始"
-              type="date"
-              size="small"
-              InputLabelProps={{ shrink: true }}
-              value={ntStart}
-              onChange={(e) => setNtStart(e.target.value)}
-            />
-            <TextField
-              label="计划截止"
-              type="date"
-              size="small"
-              InputLabelProps={{ shrink: true }}
-              value={ntEnd}
-              onChange={(e) => setNtEnd(e.target.value)}
-            />
-            <TextField
-              label="预计工时 (h)"
-              type="number"
-              size="small"
-              value={ntEst}
-              onChange={(e) => setNtEst(Math.max(0, Number(e.target.value) || 0))}
-            />
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setNewTaskOpen(false)}>取消</Button>
-          <Button variant="contained" disabled={submittingDialog} onClick={handleCreateTask}>
-            {submittingDialog ? '创建中...' : '确认创建'}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {/* New Task / Daily Work Dialog (3-in-1 Ownership Selector) */}
+      <NewTaskDialog
+        open={newTaskOpen}
+        initialMode={newTaskMode}
+        activeProject={activeProject}
+        activeProjectReqs={allProjectReqs}
+        projects={projects}
+        users={directory}
+        currentUser={user}
+        presetReq={newTaskPresetReq}
+        presetCategoryId={newTaskPresetCatId}
+        presetIterationId={selectedIterationId}
+        presetAssigneeId={newTaskPresetAssigneeId}
+        onClose={() => setNewTaskOpen(false)}
+        onCreated={async (created) => {
+          await loadWorkspaceData();
+          handleSelectTask(created);
+        }}
+        onNotify={setToastMsg}
+      />
 
       {/* Personal Profile & Password Dialog */}
       <Dialog open={profileOpen} onClose={() => setProfileOpen(false)} maxWidth="xs" fullWidth>

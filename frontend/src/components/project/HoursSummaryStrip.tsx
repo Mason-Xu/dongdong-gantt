@@ -21,7 +21,7 @@ export const HoursSummaryStrip: React.FC<Props> = ({
   onToggleDomain,
 }) => {
   const [mode, setMode] = useState<'member' | 'domain'>('member');
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   if (!summary) return null;
   const { total, mine, byMember, byDomain } = summary;

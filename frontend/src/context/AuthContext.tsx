@@ -1,11 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { ApiError, apiFetch, getStoredToken, setStoredToken } from '../api/client';
+import { ApiError, apiFetch, getStoredToken, IS_DEMO_MODE, setStoredToken } from '../api/client';
+import { getDemoUserId, setDemoUserId } from '../api/demoBackend';
 import { UserInfo } from '../types/models';
 
 interface AuthContextValue {
   user: UserInfo | null;
   loading: boolean;
   loginWithToken: (token: string, user: UserInfo) => void;
+  switchDemoUser: (userId: string) => Promise<void>;
   logout: () => void;
   refreshMe: () => Promise<void>;
 }
@@ -14,6 +16,7 @@ const AuthContext = createContext<AuthContextValue>({
   user: null,
   loading: true,
   loginWithToken: () => {},
+  switchDemoUser: async () => {},
   logout: () => {},
   refreshMe: async () => {},
 });
@@ -23,7 +26,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState<boolean>(true);
 
   const refreshMe = useCallback(async () => {
-    const token = getStoredToken();
+    let token = getStoredToken();
+    if (!token && IS_DEMO_MODE) {
+      token = `demo-token-${getDemoUserId()}`;
+      setStoredToken(token);
+    }
     if (!token) {
       setUser(null);
       setLoading(false);
@@ -55,6 +62,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(u);
   };
 
+  const switchDemoUser = async (userId: string) => {
+    if (!IS_DEMO_MODE) return;
+    setDemoUserId(userId);
+    setStoredToken(`demo-token-${userId}`);
+    const me = await apiFetch<UserInfo>('/auth/me');
+    setUser(me);
+  };
+
   const logout = () => {
     apiFetch('/auth/logout', { method: 'POST' }).catch(() => {});
     setStoredToken(null);
@@ -62,7 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, loginWithToken, logout, refreshMe }}>
+    <AuthContext.Provider value={{ user, loading, loginWithToken, switchDemoUser, logout, refreshMe }}>
       {children}
     </AuthContext.Provider>
   );

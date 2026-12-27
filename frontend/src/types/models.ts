@@ -7,6 +7,7 @@ export type IterationStatus = 'PLANNING' | 'ACTIVE' | 'COMPLETED';
 export type RequirementStatus = 'DRAFT' | 'APPROVED' | 'IN_DEV' | 'ACCEPTANCE' | 'DONE' | 'REJECTED';
 export type TaskDomain = 'PRODUCT' | 'UI' | 'FRONTEND' | 'BACKEND' | 'INTEGRATION' | 'GENERAL';
 export type TaskKind = 'TASK' | 'BUG';
+export type TaskVisibility = 'PRIVATE' | 'TEAM';
 export type BugSeverity = 'P0' | 'P1' | 'P2' | 'P3';
 export type TaskPriority = 'NONE' | 'LOW' | 'MEDIUM' | 'HIGH';
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'PENDING_VERIFY' | 'DONE' | 'BLOCKED';
@@ -163,6 +164,7 @@ export interface TaskAuditLogInfo {
 export interface TaskInfo {
   id: string;
   projectId?: string | null;
+  visibility?: TaskVisibility;
   iterationId?: string | null;
   kind: TaskKind;
   severity?: BugSeverity | null;

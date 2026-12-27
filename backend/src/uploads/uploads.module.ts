@@ -222,10 +222,10 @@ export class PublicUploadsController {
     const att = await this.prisma.attachment.findFirst({
       where: { storedPath },
       include: {
-        task: { select: { id: true, projectId: true, creatorId: true, deletedAt: true } },
+        task: { select: { id: true, projectId: true, visibility: true, creatorId: true, deletedAt: true } },
         comment: {
           include: {
-            task: { select: { id: true, projectId: true, creatorId: true, deletedAt: true } },
+            task: { select: { id: true, projectId: true, visibility: true, creatorId: true, deletedAt: true } },
           },
         },
       },
@@ -236,7 +236,7 @@ export class PublicUploadsController {
 
     // Enforce private personal inbox & unbound temporary upload isolation
     const ownerTask = att.task ?? att.comment?.task;
-    if (ownerTask && !ownerTask.projectId && ownerTask.creatorId !== user.id) {
+    if (ownerTask && !ownerTask.projectId && ownerTask.visibility !== 'TEAM' && ownerTask.creatorId !== user.id) {
       throw new ForbiddenException('个人收集箱附件仅创建者本人可查看');
     }
     if (!att.taskId && !att.commentId && !att.requirementId && att.uploaderId !== user.id) {

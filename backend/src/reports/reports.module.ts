@@ -109,7 +109,8 @@ export class ReportsService {
     } else {
       baseWhere.OR = [
         { assigneeId: user.id, projectId: { not: null } },
-        { projectId: null, creatorId: user.id },
+        { assigneeId: user.id, projectId: null, visibility: 'TEAM' },
+        { projectId: null, visibility: 'PRIVATE', creatorId: user.id },
       ];
       if (projectFilter) {
         baseWhere.projectId = projectFilter;
@@ -165,7 +166,7 @@ export class ReportsService {
     const formatItem = (t: any) => ({
       id: t.id,
       projectId: t.projectId,
-      projectName: t.project?.name || '个人收集箱',
+      projectName: t.project?.name || (t.visibility === 'TEAM' ? '日常事务（无项目）' : '个人收集箱'),
       kind: t.kind,
       severity: t.severity,
       domain: t.domain,

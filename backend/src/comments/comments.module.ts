@@ -44,10 +44,10 @@ export class CommentsController {
   async list(@Param('taskId') taskId: string, @CurrentUser() user: User) {
     const task = await this.prisma.task.findFirst({
       where: { id: taskId, deletedAt: null },
-      select: { id: true, projectId: true, creatorId: true },
+      select: { id: true, projectId: true, visibility: true, creatorId: true },
     });
     if (!task) throw new NotFoundException('任务不存在');
-    if (!task.projectId && task.creatorId !== user.id) {
+    if (!task.projectId && task.visibility !== 'TEAM' && task.creatorId !== user.id) {
       throw new ForbiddenException('个人收集箱任务评论仅创建者本人可见');
     }
 
@@ -87,7 +87,7 @@ export class CommentsController {
     if (task.projectId) {
       const ctx = await this.projects.getPermContext(task.projectId, user);
       this.perms.assertNotArchived(ctx);
-    } else if (task.creatorId !== user.id) {
+    } else if (task.visibility !== 'TEAM' && task.creatorId !== user.id) {
       throw new ForbiddenException('无权向他人的个人收集箱任务发表评论');
     }
 

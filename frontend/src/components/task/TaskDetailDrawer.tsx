@@ -6,6 +6,9 @@ import {
   Checkbox,
   Chip,
   Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Drawer,
   IconButton,
   MenuItem,
@@ -18,6 +21,7 @@ import {
   useTheme,
 } from '@mui/material';
 import { apiFetch, uploadAttachment } from '../../api/client';
+import { computeProjectPermissions } from '../../hooks/useProjectPermissions';
 import { AuthorizedFileLink, AuthorizedImage } from '../common/AuthorizedAttachment';
 import {
   BUG_STATUS_LABELS,
@@ -45,6 +49,8 @@ import { fmtLocalDateTime } from '../../utils/date';
 interface Props {
   task: TaskInfo | null;
   project: ProjectInfo | null;
+  projects?: ProjectInfo[];
+  currentUser?: UserInfo | null;
   allProjectTasks: TaskInfo[];
   requirements: RequirementInfo[];
   users: UserInfo[];
@@ -55,7 +61,7 @@ interface Props {
   canVerifyBug: boolean;
   canDelete: boolean;
   onClose: () => void;
-  onUpdated: () => void;
+  onUpdated: (updatedTask?: TaskInfo) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -69,6 +75,8 @@ const DEP_TYPE_LABELS: Record<DependencyType, string> = {
 export const TaskDetailDrawer: React.FC<Props> = ({
   task,
   project,
+  projects = [],
+  currentUser = null,
   allProjectTasks,
   requirements,
   users,
@@ -102,6 +110,9 @@ export const TaskDetailDrawer: React.FC<Props> = ({
   const [uploading, setUploading] = useState(false);
   const [sendingComment, setSendingComment] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [bindProjId, setBindProjId] = useState('');
 
   const loadExtras = async (taskId: string) => {
     const [c, l] = await Promise.all([
@@ -118,6 +129,9 @@ export const TaskDetailDrawer: React.FC<Props> = ({
     setCommentText('');
     setNewSubtask('');
     setDepPredId('');
+    setSaveState('idle');
+    setBindProjId('');
+    setConfirmDeleteOpen(false);
   }, [task?.id]);
 
   // Sync controlled drafts & reload comments/logs when task updates
@@ -151,15 +165,19 @@ export const TaskDetailDrawer: React.FC<Props> = ({
   const isPendingVerifyLockedForExec =
     task.kind === 'BUG' && task.status === 'PENDING_VERIFY' && !canVerifyBug;
 
-  const patchTask = async (patch: Record<string, unknown>) => {
+  const patchTask = async (patch: Record<string, unknown>, successToast?: string) => {
+    setSaveState('saving');
     try {
-      await apiFetch(`/tasks/${task.id}`, {
+      const updated = await apiFetch<TaskInfo>(`/tasks/${task.id}`, {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
-      onUpdated();
+      onUpdated(updated);
       await loadExtras(task.id);
+      setSaveState('saved');
+      if (successToast) onNotify(successToast);
     } catch (e: any) {
+      setSaveState('idle');
       setProgressDraft(task.progress);
       setStartDraft(task.startDate || '');
       setEndDraft(task.endDate || '');
@@ -168,9 +186,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
   };
 
   const handleDeleteTask = async () => {
-    if (!window.confirm(`确定将「${task.title}」移至软删除归档吗？（历史操作日志仍保留可追溯）`)) {
-      return;
-    }
+    setConfirmDeleteOpen(false);
     try {
       await apiFetch(`/tasks/${task.id}`, { method: 'DELETE' });
       onNotify('记录已软删除归档');
@@ -179,6 +195,35 @@ export const TaskDetailDrawer: React.FC<Props> = ({
     } catch (e: any) {
       onNotify(e.message);
     }
+  };
+
+  const bindableProjects = !task.projectId
+    ? projects.filter((p) => {
+        if (p.status === 'ARCHIVED') return false;
+        return computeProjectPermissions(p, currentUser).creatableDomains.length > 0;
+      })
+    : [];
+
+  const handleBindToProject = async () => {
+    if (!bindProjId) {
+      onNotify('请先选择要转入的目标项目');
+      return;
+    }
+    const targetProj = projects.find((p) => p.id === bindProjId);
+    if (!targetProj) return;
+    const targetPerms = computeProjectPermissions(targetProj, currentUser);
+    const nextDomain = targetPerms.creatableDomains.includes(task.domain)
+      ? task.domain
+      : targetPerms.creatableDomains[0];
+    if (!nextDomain) {
+      onNotify('无权将任务转入目标项目');
+      return;
+    }
+    await patchTask(
+      { projectId: bindProjId, domain: nextDomain },
+      `已转入项目「${targetProj.name}」并同步甘特图`,
+    );
+    setBindProjId('');
   };
 
   const handleAddSubtask = async () => {
@@ -333,7 +378,22 @@ export const TaskDetailDrawer: React.FC<Props> = ({
           justifyContent: 'space-between',
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.7, flexWrap: 'wrap' }}>
+          {!task.projectId ? (
+            task.visibility === 'TEAM' ? (
+              <Chip
+                size="small"
+                label="🏢 团队日常 · 不进甘特图"
+                sx={{ bgcolor: '#e0f7f4', color: '#00695c', border: '1px solid #80cbc4', height: 22, fontSize: 11 }}
+              />
+            ) : (
+              <Chip
+                size="small"
+                label="🔒 个人私密待办"
+                sx={{ bgcolor: '#f1f3f4', color: '#5f6368', height: 22, fontSize: 11 }}
+              />
+            )
+          ) : null}
           {task.kind === 'BUG' && (
             <Chip
               size="small"
@@ -348,10 +408,25 @@ export const TaskDetailDrawer: React.FC<Props> = ({
           {task.reopenCount > 0 && (
             <Chip size="small" color="error" variant="outlined" label={`重开 ${task.reopenCount} 次`} />
           )}
+          {saveState === 'saving' && (
+            <Typography variant="caption" color="primary.main" fontWeight={600}>
+              保存中...
+            </Typography>
+          )}
+          {saveState === 'saved' && (
+            <Typography variant="caption" color="success.main" fontWeight={600}>
+              已自动保存 ✓
+            </Typography>
+          )}
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           {canDelete && (
-            <Button size="small" color="error" sx={{ fontSize: 11.5, minWidth: 0 }} onClick={handleDeleteTask}>
+            <Button
+              size="small"
+              color="error"
+              sx={{ fontSize: 11.5, minWidth: 0 }}
+              onClick={() => setConfirmDeleteOpen(true)}
+            >
               删除
             </Button>
           )}
@@ -369,13 +444,15 @@ export const TaskDetailDrawer: React.FC<Props> = ({
         >
           {project?.status === 'ARCHIVED'
             ? '历史归档只读保护中（项目经理可解封后编辑）'
-            : canFullEdit
-              ? '完整编辑权限（可调整排期、估时、指派、依赖与进度）'
-              : canTriageBug
-                ? 'Bug 提报/回归验证权限（可编辑缺陷描述、指派、严重级别及验证关闭/打回）'
-                : canExecEdit
-                  ? '执行人权限（可更新状态、进度、实际耗时与子任务勾选）'
-                  : `只读查看模式（需项目经理或${dom.label}负责人权限）`}
+            : !task.projectId && task.visibility === 'TEAM' && !canFullEdit
+              ? '团队日常透明只读模式（仅创建人、执行人或管理员可编辑，所有成员可发表评论/批注）'
+              : canFullEdit
+                ? '完整编辑权限（可调整排期、估时、指派、依赖与进度）'
+                : canTriageBug
+                  ? 'Bug 提报/回归验证权限（可编辑缺陷描述、指派、严重级别及验证关闭/打回）'
+                  : canExecEdit
+                    ? '执行人权限（可更新状态、进度、实际耗时与子任务勾选）'
+                    : `只读查看模式（需项目经理或${dom.label}负责人权限）`}
         </Alert>
 
         {/* Quick Bug Verification / Reopen Action Strip */}
@@ -420,6 +497,76 @@ export const TaskDetailDrawer: React.FC<Props> = ({
               >
                 ↺ 重新打开该 Bug
               </Button>
+            )}
+          </Box>
+        )}
+
+        {!task.projectId && canFullEdit && (
+          <Box
+            sx={{
+              p: 1.3,
+              borderRadius: 2.2,
+              bgcolor: '#f8fafd',
+              border: '1px dashed',
+              borderColor: 'divider',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 1,
+            }}
+          >
+            <Typography variant="caption" fontWeight={700} color="text.secondary">
+              归属与可见性调整（无项目任务不进入任何项目甘特图）
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 0.8, flexWrap: 'wrap' }}>
+              {task.visibility === 'TEAM' ? (
+                (task.creatorId === currentUser?.id || currentUser?.isSystemAdmin) && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    sx={{ fontSize: 11.5, bgcolor: '#fff' }}
+                    onClick={() => patchTask({ visibility: 'PRIVATE' }, '已转为个人私密待办')}
+                  >
+                    🔒 转为个人私密待办
+                  </Button>
+                )
+              ) : (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  sx={{ fontSize: 11.5, bgcolor: '#fff', borderColor: '#80cbc4', color: '#00695c' }}
+                  onClick={() => patchTask({ visibility: 'TEAM' }, '已公开为团队日常事务，领导现在可见')}
+                >
+                  🏢 公开为团队日常事务（领导可见）
+                </Button>
+              )}
+            </Box>
+            {bindableProjects.length > 0 && (
+              <Box sx={{ display: 'flex', gap: 0.8, alignItems: 'center' }}>
+                <TextField
+                  select
+                  size="small"
+                  label="转入项目（纳入甘特图）"
+                  value={bindProjId}
+                  onChange={(e) => setBindProjId(e.target.value)}
+                  sx={{ flex: 1, bgcolor: '#fff', '& .MuiSelect-select': { py: 0.6, fontSize: 12 } }}
+                >
+                  <MenuItem value="">暂不转入项目</MenuItem>
+                  {bindableProjects.map((p) => (
+                    <MenuItem key={p.id} value={p.id}>
+                      {p.name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <Button
+                  size="small"
+                  variant="contained"
+                  disabled={!bindProjId}
+                  onClick={handleBindToProject}
+                  sx={{ flexShrink: 0, fontSize: 12 }}
+                >
+                  转入
+                </Button>
+              </Box>
             )}
           </Box>
         )}
@@ -511,7 +658,7 @@ export const TaskDetailDrawer: React.FC<Props> = ({
             select
             label="执行人"
             size="small"
-            disabled={!canEditInfo}
+            disabled={!canEditInfo || (!task.projectId && task.visibility !== 'TEAM')}
             value={task.assigneeId || ''}
             onChange={(e) => patchTask({ assigneeId: e.target.value || null })}
           >
@@ -1020,6 +1167,22 @@ export const TaskDetailDrawer: React.FC<Props> = ({
           )}
         </Box>
       </Box>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={confirmDeleteOpen} onClose={() => setConfirmDeleteOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700, fontSize: 16 }}>确认移至软删除归档？</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            确定将「{task.title}」移至软删除归档吗？历史操作日志仍会保留以供追溯。
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmDeleteOpen(false)}>取消</Button>
+          <Button variant="contained" color="error" onClick={handleDeleteTask}>
+            确认删除
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Image Lightbox Modal */}
       <Dialog open={Boolean(lightboxUrl)} onClose={() => setLightboxUrl(null)} maxWidth="lg">

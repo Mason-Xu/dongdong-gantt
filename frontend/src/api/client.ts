@@ -1,5 +1,16 @@
+import {
+  demoApiFetch,
+  demoDownloadCsv,
+  demoFetchAttachmentBlob,
+  demoUploadFile,
+} from './demoBackend';
+
 const TOKEN_KEY = 'dd_gantt_token';
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
+
+export const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1');
 
 export function buildApiUrl(path: string): string {
   return `${API_BASE_URL}/api${path}`;
@@ -32,6 +43,9 @@ export async function apiFetch<T = any>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  if (IS_DEMO_MODE) {
+    return demoApiFetch<T>(path, options);
+  }
   const token = getStoredToken();
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
@@ -71,6 +85,9 @@ export async function apiFetch<T = any>(
 }
 
 export async function downloadWithAuth(path: string, fallbackFilename: string): Promise<void> {
+  if (IS_DEMO_MODE) {
+    return demoDownloadCsv(path, fallbackFilename);
+  }
   const token = getStoredToken();
   const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -123,6 +140,9 @@ export async function downloadWithAuth(path: string, fallbackFilename: string): 
 }
 
 export async function fetchAttachmentBlob(path: string): Promise<Blob> {
+  if (IS_DEMO_MODE) {
+    return demoFetchAttachmentBlob(path);
+  }
   const token = getStoredToken();
   const headers: Record<string, string> = {};
   if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -142,6 +162,9 @@ export async function fetchAttachmentBlob(path: string): Promise<Blob> {
 }
 
 export async function uploadAttachment(file: File) {
+  if (IS_DEMO_MODE) {
+    return demoUploadFile(file);
+  }
   const form = new FormData();
   form.append('file', file);
   return apiFetch<{

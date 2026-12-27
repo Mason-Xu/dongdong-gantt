@@ -87,7 +87,12 @@ export function computeProjectPermissions(
 
   const canUpdateExecution = (task: TaskInfo): boolean => {
     if (!user) return false;
-    if (!task.projectId) return task.creatorId === user.id;
+    if (!task.projectId) {
+      if (task.visibility === 'TEAM') {
+        return Boolean(user.isSystemAdmin) || task.creatorId === user.id || task.assigneeId === user.id;
+      }
+      return task.creatorId === user.id;
+    }
     if (!project || isArchived) return false;
     if (canManageDomain(task.domain)) return true;
     if (task.kind === 'BUG' && (task.creatorId === user.id || roles.includes('PRODUCT'))) return true;
@@ -97,7 +102,12 @@ export function computeProjectPermissions(
 
   const canDeleteTask = (task: TaskInfo): boolean => {
     if (!user) return false;
-    if (!task.projectId) return task.creatorId === user.id;
+    if (!task.projectId) {
+      if (task.visibility === 'TEAM') {
+        return Boolean(user.isSystemAdmin) || task.creatorId === user.id || task.assigneeId === user.id;
+      }
+      return task.creatorId === user.id;
+    }
     if (!project || isArchived) return false;
     if (canManageDomain(task.domain)) return true;
     return task.kind === 'BUG' && task.creatorId === user.id;

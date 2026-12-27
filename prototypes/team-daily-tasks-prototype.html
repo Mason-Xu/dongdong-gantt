@@ -1,0 +1,1705 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>咚咚清单 — 交互原型 v2（团队日常任务 + 精简头部 + 详情自动保存 + URL 同步）</title>
+<style>
+  :root {
+    --md-primary: #1a73e8;
+    --md-on-primary: #ffffff;
+    --md-primary-container: #d3e3fd;
+    --md-on-primary-container: #041e49;
+    --md-secondary-container: #c2e7ff;
+    --md-on-secondary-container: #001d35;
+    --md-surface: #f8fafd;
+    --md-surface-lowest: #ffffff;
+    --md-surface-low: #f0f4f9;
+    --md-surface-container: #e9eef6;
+    --md-on-surface: #1f1f1f;
+    --md-on-surface-variant: #444746;
+    --md-outline: #747775;
+    --md-outline-variant: #d3dbe5;
+    --md-error: #b3261e;
+    --md-error-container: #f9dedc;
+    --md-success: #137333;
+    --md-success-container: #e6f4ea;
+    --md-warning: #b06000;
+    --md-warning-container: #fef7e0;
+
+    --daily-bg: #e0f7f4;
+    --daily-fg: #00695c;
+    --daily-border: #80cbc4;
+    --private-bg: #f1f3f4;
+    --private-fg: #5f6368;
+    --private-border: #cbd5e1;
+
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-pill: 9999px;
+    --elev-1: 0 1px 2px rgba(0,0,0,0.05), 0 1px 3px rgba(0,0,0,0.07);
+    --elev-3: 0 10px 30px rgba(0,0,0,0.18);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Roboto", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  /* Prototype Simulator Banner */
+  .proto-bar {
+    min-height: 44px;
+    background: #0b57d0;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 16px;
+    font-size: 12px;
+    flex-shrink: 0;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .proto-bar-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .proto-badge {
+    background: rgba(255,255,255,0.22);
+    padding: 2px 9px; border-radius: var(--radius-pill);
+    font-weight: 700;
+  }
+  .user-switcher { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .user-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 9px; border-radius: var(--radius-pill);
+    border: 1px solid rgba(255,255,255,0.35);
+    background: rgba(255,255,255,0.1); color: #fff;
+    cursor: pointer; font-size: 12px; transition: all 0.14s;
+  }
+  .user-pill:hover { background: rgba(255,255,255,0.22); }
+  .user-pill.active { background: #fff; color: #0b57d0; border-color: #fff; font-weight: 700; }
+
+  .url-preview {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(0,0,0,0.22); padding: 3px 10px; border-radius: var(--radius-pill);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .url-copy-btn {
+    border: none; background: rgba(255,255,255,0.2); color: #fff; cursor: pointer;
+    padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 600;
+  }
+  .url-copy-btn:hover { background: rgba(255,255,255,0.34); }
+
+  /* App Shell */
+  .app-shell { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+
+  /* Left Navigation Drawer */
+  .nav-drawer {
+    width: 252px;
+    background: var(--md-surface-low);
+    border-right: 1px solid var(--md-outline-variant);
+    display: flex; flex-direction: column;
+    padding: 12px; flex-shrink: 0; overflow-y: auto;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 12px; }
+  .brand-logo {
+    width: 34px; height: 34px; border-radius: 10px;
+    background: var(--md-primary); color: #fff;
+    display: grid; place-items: center; font-weight: 700; font-size: 16px;
+  }
+  .brand-title { font-size: 16px; font-weight: 700; line-height: 1.2; }
+  .brand-sub { font-size: 11px; color: var(--md-on-surface-variant); }
+
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 8px 12px; border-radius: var(--radius-pill);
+    color: var(--md-on-surface-variant); cursor: pointer;
+    font-weight: 500; font-size: 13.5px; margin-bottom: 3px;
+    transition: background 0.14s;
+  }
+  .nav-item:hover { background: var(--md-surface-container); color: var(--md-on-surface); }
+  .nav-item.active {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+    font-weight: 700;
+  }
+  .nav-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .nav-item-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-count {
+    font-size: 11px; padding: 1px 7px; border-radius: var(--radius-pill);
+    background: rgba(0,0,0,0.06); color: var(--md-on-surface-variant); font-weight: 600;
+  }
+  .nav-item.active .nav-count { background: #fff; color: var(--md-on-secondary-container); }
+  .nav-new-tag {
+    font-size: 10px; padding: 1px 6px; border-radius: var(--radius-pill);
+    background: var(--daily-bg); color: var(--daily-fg); border: 1px solid var(--daily-border);
+    font-weight: 700;
+  }
+
+  .nav-divider { height: 1px; background: var(--md-outline-variant); margin: 10px 4px; }
+  .nav-section-label {
+    font-size: 11.5px; font-weight: 700; color: var(--md-on-surface-variant);
+    padding: 4px 10px 6px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .proj-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .proj-chip {
+    font-size: 10px; padding: 1px 6px; border-radius: var(--radius-pill);
+    background: #fff; border: 1px solid var(--md-outline-variant); color: var(--md-on-surface-variant);
+  }
+  .user-card {
+    margin-top: auto; padding: 10px; border-radius: var(--radius-md);
+    background: #fff; border: 1px solid var(--md-outline-variant);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .avatar {
+    width: 32px; height: 32px; border-radius: 50%;
+    display: grid; place-items: center; font-weight: 700; font-size: 13px;
+    flex-shrink: 0; color: #fff;
+  }
+
+  /* Main Workspace */
+  .workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .ws-header {
+    background: #fff; border-bottom: 1px solid var(--md-outline-variant);
+    padding: 10px 20px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+  }
+  .ws-header-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .ws-title-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ws-title { font-size: 17.5px; font-weight: 700; }
+  .ws-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* Compact Collapsible Hours Strip (Default Collapsed!) */
+  .hours-strip {
+    background: var(--md-surface-low);
+    border: 1px solid var(--md-outline-variant);
+    border-radius: 10px;
+    padding: 7px 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .hours-strip-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .hours-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 8px; background: #fff;
+    border: 1px solid var(--md-outline-variant); font-size: 12px;
+  }
+  .hours-pill.mine { background: #e8f0fe; border-color: #8ab4f8; color: #041e49; cursor: pointer; }
+  .hours-details {
+    display: flex; gap: 8px; flex-wrap: wrap; padding-top: 6px;
+    border-top: 1px dashed var(--md-outline-variant);
+  }
+  .member-hours-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; border-radius: 8px; background: #fff;
+    border: 1px solid var(--md-outline-variant); font-size: 12px; cursor: pointer;
+  }
+  .member-hours-chip.active { background: var(--md-primary-container); border-color: var(--md-primary); }
+
+  .btn {
+    border: 1px solid var(--md-outline-variant);
+    background: #fff; color: var(--md-on-surface);
+    padding: 5px 13px; border-radius: var(--radius-pill);
+    font-size: 12.5px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.14s;
+  }
+  .btn:hover { background: var(--md-surface-low); }
+  .btn-primary { background: var(--md-primary); color: #fff; border-color: var(--md-primary); }
+  .btn-primary:hover { background: #1557b0; }
+  .btn-teal { background: var(--daily-fg); color: #fff; border-color: var(--daily-fg); }
+  .btn-teal:hover { background: #004d40; }
+  .btn-danger { background: var(--md-error); color: #fff; border-color: var(--md-error); }
+  .btn-danger:hover { background: #8c1d18; }
+  .btn-text { border-color: transparent; background: transparent; color: var(--md-primary); padding: 3px 8px; }
+  .btn-text:hover { background: #eef6ff; }
+  .btn-sm { padding: 3.5px 10px; font-size: 12px; }
+
+  .segmented {
+    display: inline-flex; border: 1px solid var(--md-outline-variant);
+    border-radius: var(--radius-pill); overflow: hidden; background: #fff;
+  }
+  .segmented button {
+    border: none; background: transparent; padding: 4.5px 12px;
+    font-size: 12px; font-weight: 600; color: var(--md-on-surface-variant);
+    cursor: pointer; border-right: 1px solid var(--md-outline-variant);
+  }
+  .segmented button:last-child { border-right: none; }
+  .segmented button.active { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+
+  .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .input, .select {
+    border: 1px solid var(--md-outline-variant); border-radius: var(--radius-sm);
+    padding: 5.5px 10px; font-size: 12.5px; background: #fff; color: var(--md-on-surface);
+    outline: none; font-family: inherit;
+  }
+  .input:focus, .select:focus { border-color: var(--md-primary); box-shadow: 0 0 0 2px rgba(26,115,232,0.14); }
+
+  /* Scrollable Content */
+  .ws-content { flex: 1; overflow-y: auto; padding: 16px 20px 48px; }
+
+  /* Info Banner */
+  .info-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 9px 14px; border-radius: var(--radius-md);
+    background: #eef6ff; border: 1px solid #c2dcff; color: #041e49;
+    font-size: 12.5px; margin-bottom: 14px; flex-wrap: wrap;
+  }
+  .info-banner.teal { background: var(--daily-bg); border-color: var(--daily-border); color: #004d40; }
+
+  /* KPI Summary Cards */
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr));
+    gap: 12px; margin-bottom: 14px;
+  }
+  .kpi-card {
+    background: #fff; border: 1px solid var(--md-outline-variant);
+    border-radius: var(--radius-md); padding: 11px 14px;
+    box-shadow: var(--elev-1);
+  }
+  .kpi-card.teal { background: #f0fdfa; border-color: var(--daily-border); }
+  .kpi-label { font-size: 12px; color: var(--md-on-surface-variant); margin-bottom: 3px; }
+  .kpi-value { font-size: 21px; font-weight: 700; display: flex; align-items: baseline; gap: 6px; }
+  .kpi-sub { font-size: 11.5px; color: var(--md-on-surface-variant); font-weight: 500; }
+
+  /* Team Member Grid */
+  .member-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+    gap: 14px;
+  }
+  .member-card {
+    background: #fff; border: 1px solid var(--md-outline-variant);
+    border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--elev-1);
+    display: flex; flex-direction: column;
+  }
+  .member-card-head {
+    padding: 11px 15px; background: var(--md-surface-low);
+    border-bottom: 1px solid var(--md-outline-variant);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .member-meta { display: flex; align-items: center; gap: 10px; }
+  .member-name { font-size: 14px; font-weight: 700; }
+  .member-role { font-size: 11.5px; color: var(--md-on-surface-variant); }
+  .workload-pill {
+    font-size: 11.5px; font-weight: 600; padding: 2.5px 9px; border-radius: var(--radius-pill);
+    background: #fff; border: 1px solid var(--md-outline-variant);
+  }
+  .member-hours-bar { display: flex; height: 4px; background: #e2e8f0; width: 100%; }
+  .bar-proj { background: var(--md-primary); }
+  .bar-daily { background: #00897b; }
+
+  .empty-member {
+    padding: 20px 16px; text-align: center; color: var(--md-on-surface-variant); font-size: 12.5px;
+  }
+
+  /* Task Row */
+  .task-row {
+    padding: 10px 15px; border-bottom: 1px solid #f0f3f8;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    cursor: pointer; transition: background 0.12s;
+  }
+  .task-row:last-child { border-bottom: none; }
+  .task-row:hover { background: #f5f9ff; }
+  .task-row.selected { background: #e8f0fe; }
+  .task-left { display: flex; align-items: flex-start; gap: 9px; min-width: 0; flex: 1; }
+  .task-check { width: 17px; height: 17px; margin-top: 2px; cursor: pointer; accent-color: var(--md-primary); flex-shrink: 0; }
+  .task-main { min-width: 0; flex: 1; }
+  .task-title { font-size: 13.5px; font-weight: 600; color: var(--md-on-surface); }
+  .task-title.done { text-decoration: line-through; color: var(--md-outline); }
+  .task-subline {
+    display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+    margin-top: 5px; font-size: 11.5px; color: var(--md-on-surface-variant);
+  }
+  .tag {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600;
+  }
+  .tag-daily { background: var(--daily-bg); color: var(--daily-fg); border: 1px solid var(--daily-border); }
+  .tag-proj { background: #eef6ff; color: #0b57d0; border: 1px solid #c2dcff; }
+  .tag-private { background: var(--private-bg); color: var(--private-fg); border: 1px solid var(--private-border); }
+  .tag-status-TODO { background: #f1f5f9; color: #475569; }
+  .tag-status-IN_PROGRESS { background: #dbeafe; color: #1d4ed8; }
+  .tag-status-DONE { background: var(--md-success-container); color: var(--md-success); }
+  .tag-status-BLOCKED { background: var(--md-error-container); color: var(--md-error); }
+  .tag-overdue { background: var(--md-error-container); color: var(--md-error); }
+
+  .task-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+  .hours-text { font-size: 11.5px; font-weight: 600; color: var(--md-on-surface-variant); }
+  .progress-mini { width: 66px; height: 5px; border-radius: 99px; background: #e2e8f0; overflow: hidden; }
+  .progress-mini > span { display: block; height: 100%; border-radius: 99px; }
+
+  /* Flat List Card */
+  .list-card {
+    background: #fff; border: 1px solid var(--md-outline-variant);
+    border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--elev-1);
+  }
+  .list-card-head {
+    padding: 10px 15px; background: var(--md-surface-low);
+    border-bottom: 1px solid var(--md-outline-variant);
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 13px; font-weight: 700;
+  }
+
+  /* Project Gantt Demo */
+  .gantt-wrap {
+    background: #fff; border: 1px solid var(--md-outline-variant);
+    border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--elev-1);
+  }
+  .gantt-grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .gantt-grid th, .gantt-grid td {
+    border-bottom: 1px solid #eef2f6; border-right: 1px solid #f1f5f9;
+    padding: 8px 10px; font-size: 12.5px;
+  }
+  .gantt-grid th { background: var(--md-surface-low); font-weight: 700; text-align: left; }
+  .gantt-timeline-cell { position: relative; padding: 6px 0 !important; background: repeating-linear-gradient(to right, transparent, transparent 49px, #f1f5f9 50px); }
+  .gantt-bar {
+    position: relative; height: 24px; border-radius: 7px;
+    background: linear-gradient(90deg, #1a73e8, #4285f4);
+    color: #fff; font-size: 11.5px; font-weight: 600;
+    display: flex; align-items: center; padding: 0 9px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 1px 3px rgba(26,115,232,0.28); cursor: pointer;
+  }
+  .gantt-bar.done { background: linear-gradient(90deg, #137333, #34a853); }
+
+  /* Right Detail Drawer */
+  .drawer-backdrop {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.2); z-index: 40;
+    display: none;
+  }
+  .drawer-backdrop.open { display: block; }
+  .detail-drawer {
+    position: fixed; top: 0; right: 0; width: 430px; max-width: 95vw; height: 100vh;
+    background: #fff; box-shadow: var(--elev-3); z-index: 50;
+    display: flex; flex-direction: column;
+    transform: translateX(100%); transition: transform 0.2s ease;
+  }
+  .detail-drawer.open { transform: translateX(0); }
+  .drawer-head {
+    padding: 13px 16px; border-bottom: 1px solid var(--md-outline-variant);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .drawer-body {
+    flex: 1; overflow-y: auto; padding: 15px 16px; display: flex; flex-direction: column; gap: 13px;
+  }
+  .save-pill { font-size: 11.5px; font-weight: 700; color: var(--md-success); }
+  .save-pill.saving { color: var(--md-primary); }
+  .perm-alert {
+    padding: 7px 10px; border-radius: 8px; font-size: 12px;
+    border: 1px solid #c2dcff; background: #eef6ff; color: #041e49;
+  }
+  .perm-alert.edit { border-color: #a7f3d0; background: #ecfdf5; color: #065f46; }
+
+  .field-group { display: flex; flex-direction: column; gap: 4px; }
+  .field-label { font-size: 11.5px; font-weight: 600; color: var(--md-on-surface-variant); }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+
+  /* Modal Dialog */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 60;
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 620px; max-width: 100%; max-height: 92vh; overflow-y: auto;
+    background: #fff; border-radius: var(--radius-lg); box-shadow: var(--elev-3);
+    display: flex; flex-direction: column;
+  }
+  .modal.sm { width: 400px; }
+  .modal-head {
+    padding: 15px 20px 11px; border-bottom: 1px solid var(--md-outline-variant);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .modal-title { font-size: 16px; font-weight: 700; }
+  .modal-body { padding: 15px 20px; display: flex; flex-direction: column; gap: 13px; }
+  .modal-foot {
+    padding: 11px 20px; border-top: 1px solid var(--md-outline-variant);
+    display: flex; justify-content: flex-end; gap: 10px; background: var(--md-surface);
+  }
+
+  /* Ownership Mode Selector Cards */
+  .mode-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .mode-card {
+    border: 2px solid var(--md-outline-variant); border-radius: var(--radius-md);
+    padding: 10px 11px; cursor: pointer; background: #fff;
+    transition: all 0.14s; display: flex; flex-direction: column; gap: 4px;
+  }
+  .mode-card:hover { border-color: #94a3b8; background: var(--md-surface); }
+  .mode-card.active-daily { border-color: var(--daily-fg); background: #f0fdfa; }
+  .mode-card.active-project { border-color: var(--md-primary); background: #eff6ff; }
+  .mode-card.active-private { border-color: #475569; background: #f8fafc; }
+  .mode-card-title { font-size: 13px; font-weight: 700; }
+  .mode-card-desc { font-size: 11.5px; color: var(--md-on-surface-variant); line-height: 1.35; }
+  .mode-badges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+  .mode-badge {
+    font-size: 10px; padding: 1px 6px; border-radius: 4px; font-weight: 600;
+    background: rgba(0,0,0,0.06); color: var(--md-on-surface-variant);
+  }
+  .mode-card.active-daily .mode-badge { background: var(--daily-bg); color: var(--daily-fg); }
+  .mode-card.active-project .mode-badge { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+    background: #1f2937; color: #fff; padding: 10px 18px; border-radius: var(--radius-pill);
+    font-size: 13px; font-weight: 600; opacity: 0; pointer-events: none;
+    transition: all 0.2s; z-index: 100; box-shadow: var(--elev-3);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 960px) {
+    .nav-drawer { width: 204px; }
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .member-grid { grid-template-columns: 1fr; }
+    .mode-grid, .grid-4 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Top Role / User Simulator + Live URL State Preview -->
+<div class="proto-bar">
+  <div class="proto-bar-left">
+    <span class="proto-badge">定稿原型 v2（已与代码同步）</span>
+    <span>视角：</span>
+    <div class="user-switcher" id="userSwitcher"></div>
+  </div>
+  <div class="url-preview">
+    <span>🔗</span>
+    <span id="urlPreviewText">/?nav=team_today</span>
+    <button class="url-copy-btn" onclick="copyShareUrl()">复制链接</button>
+  </div>
+</div>
+
+<div class="app-shell">
+  <!-- Left Sidebar -->
+  <aside class="nav-drawer">
+    <div class="brand">
+      <div class="brand-logo">咚</div>
+      <div>
+        <div class="brand-title">咚咚清单</div>
+        <div class="brand-sub">项目甘特 + 团队日常动态</div>
+      </div>
+    </div>
+
+    <div id="smartNavList"></div>
+
+    <div class="nav-divider"></div>
+    <div class="nav-section-label">
+      <span>进行中项目（含甘特图）</span>
+    </div>
+    <div id="projectNavList"></div>
+
+    <div class="user-card" id="currentUserCard"></div>
+  </aside>
+
+  <!-- Main Content -->
+  <main class="workspace">
+    <header class="ws-header">
+      <div class="ws-header-top">
+        <div class="ws-title-group" id="headerTitleGroup"></div>
+        <div class="ws-actions" id="headerActions"></div>
+      </div>
+      <div id="projectHoursMount"></div>
+      <div class="filter-bar" id="filterBar"></div>
+    </header>
+
+    <section class="ws-content" id="mainContent"></section>
+  </main>
+</div>
+
+<!-- Detail Drawer -->
+<div class="drawer-backdrop" id="drawerBackdrop" onclick="closeDrawer()"></div>
+<aside class="detail-drawer" id="detailDrawer">
+  <div class="drawer-head">
+    <div id="drawerHeadBadges" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"></div>
+    <div style="display:flex;gap:4px;align-items:center;">
+      <button class="btn btn-sm" id="drawerDelBtn" style="color:var(--md-error);border-color:#f9dedc;display:none" onclick="openDeleteConfirm()">删除</button>
+      <button class="btn btn-sm" onclick="closeDrawer()">✕</button>
+    </div>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
+
+<!-- Delete Confirm Dialog (Replaces window.confirm) -->
+<div class="modal-backdrop" id="deleteConfirmBackdrop" onclick="if(event.target===this) closeDeleteConfirm()">
+  <div class="modal sm">
+    <div class="modal-head">
+      <div class="modal-title">确认移至软删除归档？</div>
+    </div>
+    <div class="modal-body">
+      <div id="deleteConfirmText" style="font-size:13.5px;color:var(--md-on-surface-variant)"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeDeleteConfirm()">取消</button>
+      <button class="btn btn-danger" onclick="confirmDeleteTask()">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- New Task Modal -->
+<div class="modal-backdrop" id="newTaskBackdrop" onclick="if(event.target===this) closeNewTaskModal()">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-title">新建任务 / 日常事务</div>
+      <button class="btn btn-sm" onclick="closeNewTaskModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field-group">
+        <label class="field-label">1. 选择归属与可见范围（决定是否进入项目甘特图）</label>
+        <div class="mode-grid" id="modeSelector"></div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label">2. 任务标题 *</label>
+        <input class="input" id="ntTitle" placeholder="例如：协助售后排查导出报表乱码 / 整理周会汇报材料..." onkeydown="if(event.key==='Enter') submitNewTask()" />
+      </div>
+
+      <!-- Conditional Project Fields with Collapsible Advanced Section -->
+      <div id="ntProjectSection" style="display:none;flex-direction:column;gap:10px;padding:12px;border-radius:10px;background:#f4f8ff;border:1px solid #d3e3fd;">
+        <div class="grid-2">
+          <div class="field-group">
+            <label class="field-label">所属项目 *</label>
+            <select class="select" id="ntProjectId"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">所属领域</label>
+            <select class="select" id="ntDomain">
+              <option value="FRONTEND">前端</option>
+              <option value="BACKEND">后端</option>
+              <option value="UI">UI设计</option>
+              <option value="PRODUCT">产品</option>
+              <option value="INTEGRATION">联调</option>
+              <option value="GENERAL">通用</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <button class="btn btn-text btn-sm" id="advToggleBtn" onclick="toggleAdvancedFields()">▼ 展开更多排期属性（迭代 / 分类 / 关联需求 / 阶段）</button>
+          <div id="ntAdvancedFields" style="display:none;margin-top:8px;" class="grid-2">
+            <div class="field-group">
+              <label class="field-label">所属迭代（选填）</label>
+              <select class="select" id="ntIteration">
+                <option value="">未分配迭代</option>
+                <option value="V1.2 冲刺">第 2 次迭代 (V1.2)</option>
+                <option value="V1.3 规划">第 3 次迭代 (V1.3)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label">所属阶段 / 分类（选填）</label>
+              <select class="select" id="ntPhase">
+                <option value="3. 项目开发中">3. 项目开发中</option>
+                <option value="2. 项目评审">2. 项目评审</option>
+                <option value="4. 项目中期验收">4. 项目中期验收</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Conditional Notices -->
+      <div id="ntDailyNotice" style="display:none;padding:9px 12px;border-radius:10px;background:#e0f7f4;border:1px solid #80cbc4;font-size:12px;color:#004d40;">
+        👥 <b>团队日常事务（无项目）</b>：<b>不会进入任何项目甘特图</b>，也不会计入项目工时；会在「团队今日动态」中对上级领导和团队透明展示。
+      </div>
+      <div id="ntPrivateNotice" style="display:none;padding:9px 12px;border-radius:10px;background:#f1f3f4;border:1px solid #cbd5e1;font-size:12px;color:#475569;">
+        🔒 <b>个人私密待办</b>：仅创建者本人可见，上级领导与其他成员均不可见，也不进入甘特图。
+      </div>
+
+      <div id="ntMetaGrid" class="grid-4">
+        <div class="field-group" id="ntAssigneeWrap">
+          <label class="field-label">执行人</label>
+          <select class="select" id="ntAssigneeId"></select>
+        </div>
+        <div class="field-group" id="ntDailyDomainWrap">
+          <label class="field-label">职能标签</label>
+          <select class="select" id="ntDailyDomain">
+            <option value="GENERAL">通用</option>
+            <option value="FRONTEND">前端</option>
+            <option value="BACKEND">后端</option>
+            <option value="UI">UI设计</option>
+            <option value="PRODUCT">产品</option>
+            <option value="INTEGRATION">联调</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label">初始状态</label>
+          <select class="select" id="ntStatus">
+            <option value="IN_PROGRESS">进行中</option>
+            <option value="TODO">待开始</option>
+            <option value="DONE">已完成</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label">优先级</label>
+          <select class="select" id="ntPriority">
+            <option value="HIGH">高优先级</option>
+            <option value="MEDIUM" selected>中优先级</option>
+            <option value="LOW">低优先级</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="field-group">
+          <label class="field-label">计划开始</label>
+          <input class="input" type="date" id="ntStart" />
+        </div>
+        <div class="field-group">
+          <label class="field-label">计划截止</label>
+          <input class="input" type="date" id="ntEnd" />
+        </div>
+        <div class="field-group">
+          <label class="field-label">预计耗时 (h)</label>
+          <input class="input" type="number" min="0" step="0.5" id="ntEst" value="1.5" />
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label">简要说明（选填）</label>
+        <textarea class="input" id="ntDesc" rows="2" placeholder="补充背景、协作人或产出说明..."></textarea>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" onclick="closeNewTaskModal()">取消</button>
+      <button class="btn btn-primary" id="ntSubmitBtn" onclick="submitNewTask()">确认创建</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const TODAY = '2026-12-23';
+
+const USERS = [
+  { id: 'u-leader', name: '林总', username: 'linzong', role: '上级领导 / 项目经理', isLeader: true, color: '#0b57d0' },
+  { id: 'u-fe', name: '陈晓', username: 'chenxiao', role: '前端开发', isLeader: false, color: '#0284c7' },
+  { id: 'u-be', name: '王凯', username: 'wangkai', role: '后端开发', isLeader: false, color: '#15803d' },
+  { id: 'u-ui', name: '周萌', username: 'zhoumeng', role: 'UI 设计师', isLeader: false, color: '#be185d' },
+  { id: 'u-pm', name: '赵敏', username: 'zhaomin', role: '产品经理', isLeader: false, color: '#7e22ce' },
+  { id: 'u-qa', name: '孙磊', username: 'sunlei', role: '测试工程师', isLeader: false, color: '#b45309' },
+];
+
+const PROJECTS = [
+  { id: 'p-1', name: '智慧园区二期交付', type: 'CONTRACT', color: '#1a73e8', start: '2026-12-01', end: '2027-01-31' },
+  { id: 'p-2', name: '内部设计系统升级', type: 'NON_CONTRACT', color: '#7b1fa2', start: '2026-12-10', end: '2027-01-20' },
+];
+
+const DOMAIN_META = {
+  PRODUCT: { label: '产品', bg: '#f3e8fd', fg: '#6b21a8' },
+  UI: { label: 'UI设计', bg: '#fce7f3', fg: '#9d174d' },
+  FRONTEND: { label: '前端', bg: '#e0f2fe', fg: '#0369a1' },
+  BACKEND: { label: '后端', bg: '#dcfce7', fg: '#15803d' },
+  INTEGRATION: { label: '联调', bg: '#ffedd5', fg: '#c2410c' },
+  GENERAL: { label: '通用', bg: '#eef2f6', fg: '#475569' },
+};
+
+const STATUS_LABEL = {
+  TODO: '待开始',
+  IN_PROGRESS: '进行中',
+  DONE: '已完成',
+  BLOCKED: '已阻塞',
+};
+
+let TASKS = [
+  {
+    id: 't-1', projectId: 'p-1', visibility: 'TEAM', title: '门禁告警大屏实时推送联调',
+    domain: 'FRONTEND', status: 'IN_PROGRESS', priority: 'HIGH', progress: 65, assigneeId: 'u-fe', creatorId: 'u-leader',
+    startDate: '2026-12-21', endDate: '2026-12-25', estimatedHours: 6, actualHours: 4,
+    description: '对接 WebSocket 告警通道，处理断线重连和闪烁动画。',
+    comments: [{ author: '陈晓', time: '今天 10:15', text: 'WebSocket 心跳已完成，下午和王凯联调批量告警推送。' }]
+  },
+  {
+    id: 't-2', projectId: 'p-1', visibility: 'TEAM', title: '访客预约审批流接口性能优化',
+    domain: 'BACKEND', status: 'IN_PROGRESS', priority: 'HIGH', progress: 50, assigneeId: 'u-be', creatorId: 'u-leader',
+    startDate: '2026-12-22', endDate: '2026-12-24', estimatedHours: 5, actualHours: 3,
+    description: '将审批列表查询耗时从 850ms 优化至 150ms 以内。',
+    comments: []
+  },
+  {
+    id: 't-3', projectId: 'p-1', visibility: 'TEAM', title: '园区能耗报表页面视觉终稿',
+    domain: 'UI', status: 'DONE', priority: 'MEDIUM', progress: 100, assigneeId: 'u-ui', creatorId: 'u-pm',
+    startDate: '2026-12-20', endDate: '2026-12-23', estimatedHours: 4, actualHours: 3.5,
+    description: '已输出 Figma 标注及切图。',
+    comments: []
+  },
+  {
+    id: 't-4', projectId: 'p-2', visibility: 'TEAM', title: '梳理暗黑模式 Token 规范文档',
+    domain: 'UI', status: 'IN_PROGRESS', priority: 'MEDIUM', progress: 40, assigneeId: 'u-ui', creatorId: 'u-ui',
+    startDate: '2026-12-22', endDate: '2026-12-26', estimatedHours: 4, actualHours: 1.5,
+    description: '整理中性色与语义色阶映射表。',
+    comments: []
+  },
+  {
+    id: 't-5', projectId: 'p-2', visibility: 'TEAM', title: '二期验收需求清单评审确认',
+    domain: 'PRODUCT', status: 'BLOCKED', priority: 'HIGH', progress: 30, assigneeId: 'u-pm', creatorId: 'u-leader',
+    startDate: '2026-12-19', endDate: '2026-12-22', estimatedHours: 3, actualHours: 2,
+    description: '等待客户方反馈最终验收标准附件。',
+    comments: [{ author: '赵敏', time: '今天 09:40', text: '已催促甲方联系人，预计下午 3 点回复。' }]
+  },
+  // TEAM DAILY TASKS (projectId = null, visibility = 'TEAM')
+  {
+    id: 't-101', projectId: null, visibility: 'TEAM', title: '协助售后排查老客户 CSV 导出中文乱码问题',
+    domain: 'FRONTEND', status: 'IN_PROGRESS', priority: 'HIGH', progress: 80, assigneeId: 'u-fe', creatorId: 'u-fe',
+    startDate: TODAY, endDate: TODAY, estimatedHours: 2, actualHours: 1.5,
+    description: '临时支持事项，不归属在研项目，已定位为缺少 UTF-8 BOM 头。',
+    comments: [{ author: '陈晓', time: '今天 10:50', text: '正在给售后出热修补丁。' }]
+  },
+  {
+    id: 't-102', projectId: null, visibility: 'TEAM', title: '测试环境 PostgreSQL 磁盘清理与慢查询巡检',
+    domain: 'BACKEND', status: 'DONE', priority: 'MEDIUM', progress: 100, assigneeId: 'u-be', creatorId: 'u-be',
+    startDate: TODAY, endDate: TODAY, estimatedHours: 1.5, actualHours: 1.5,
+    description: '释放 42GB 归档日志空间，整理了 3 条慢 SQL 优化建议。',
+    comments: []
+  },
+  {
+    id: 't-103', projectId: null, visibility: 'TEAM', title: '配合市场部制作元旦放假通知海报与公众号头图',
+    domain: 'UI', status: 'TODO', priority: 'MEDIUM', progress: 0, assigneeId: 'u-ui', creatorId: 'u-leader',
+    startDate: TODAY, endDate: TODAY, estimatedHours: 2, actualHours: 0,
+    description: '林总临时安排的跨部门支持事项，不进研发甘特图。',
+    comments: []
+  },
+  {
+    id: 't-104', projectId: null, visibility: 'TEAM', title: '参加售前方案评审会（华东制造客户）',
+    domain: 'PRODUCT', status: 'IN_PROGRESS', priority: 'MEDIUM', progress: 50, assigneeId: 'u-pm', creatorId: 'u-pm',
+    startDate: TODAY, endDate: TODAY, estimatedHours: 2.5, actualHours: 1,
+    description: '输出售前评估意见，不计入正式交付项目。',
+    comments: []
+  },
+  // PRIVATE INBOX TASKS (projectId = null, visibility = 'PRIVATE')
+  {
+    id: 't-201', projectId: null, visibility: 'PRIVATE', title: '整理年底个人晋升述职 PPT 大纲（仅陈晓可见）',
+    domain: 'GENERAL', status: 'TODO', priority: 'LOW', progress: 20, assigneeId: 'u-fe', creatorId: 'u-fe',
+    startDate: TODAY, endDate: '2026-12-28', estimatedHours: 2, actualHours: 0.5,
+    description: '个人私密收集箱草稿，领导和同事不可见。',
+    comments: []
+  },
+  {
+    id: 't-202', projectId: null, visibility: 'PRIVATE', title: '记录下季度团队绩效评估思路草稿（林总私密）',
+    domain: 'GENERAL', status: 'IN_PROGRESS', priority: 'MEDIUM', progress: 30, assigneeId: 'u-leader', creatorId: 'u-leader',
+    startDate: TODAY, endDate: '2026-12-26', estimatedHours: 1, actualHours: 0.5,
+    description: '个人备忘，仅林总本人可见。',
+    comments: []
+  },
+];
+
+let state = {
+  currentUserId: 'u-leader',
+  nav: 'team_today',
+  teamViewMode: 'by_member',
+  showIdleMembers: false,
+  hoursStripExpanded: false, // Default collapsed to save vertical space!
+  sourceFilter: 'ALL',
+  domainFilter: 'ALL',
+  statusFilter: 'ALL',
+  memberFilter: 'ALL',
+  keyword: '',
+  projTab: 'gantt',
+  selectedTaskId: null,
+  saveStatus: 'idle', // 'idle' | 'saving' | 'saved'
+  modalMode: 'TEAM',
+  showAdvanced: false,
+};
+
+function currentUser() { return USERS.find(u => u.id === state.currentUserId); }
+function getUser(id) { return USERS.find(u => u.id === id); }
+function getProject(id) { return PROJECTS.find(p => p.id === id); }
+
+function isPrivateTask(t) { return !t.projectId && t.visibility !== 'TEAM'; }
+function isVisibleToCurrentUser(t) {
+  if (isPrivateTask(t)) return t.creatorId === state.currentUserId;
+  return true;
+}
+function canEditTask(t) {
+  const u = currentUser();
+  if (u.isLeader) return !isPrivateTask(t) || t.creatorId === u.id;
+  if (!t.projectId) {
+    return t.visibility === 'TEAM'
+      ? (t.creatorId === u.id || t.assigneeId === u.id)
+      : t.creatorId === u.id;
+  }
+  return t.assigneeId === u.id || t.creatorId === u.id;
+}
+function isOverdue(t) { return t.status !== 'DONE' && t.endDate && t.endDate < TODAY; }
+function isTodayRelevant(t) {
+  if (t.status === 'DONE' && t.endDate === TODAY) return true;
+  if (isOverdue(t)) return true;
+  if (t.startDate && t.endDate) return t.startDate <= TODAY && t.endDate >= TODAY;
+  return true;
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+function getVirtualUrl() {
+  const sp = new URLSearchParams();
+  sp.set('nav', state.nav);
+  if (state.nav.startsWith('proj:')) sp.set('view', state.projTab);
+  if (state.selectedTaskId) sp.set('task', state.selectedTaskId);
+  return `/?${sp.toString()}`;
+}
+
+function copyShareUrl() {
+  const url = `${window.location.origin || 'https://gantt.company.com'}${getVirtualUrl()}`;
+  if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
+  showToast(`已复制直达链接：${getVirtualUrl()}（刷新不丢状态、支持浏览器前进后退）`);
+}
+
+function renderProtoBar() {
+  document.getElementById('userSwitcher').innerHTML = USERS.map(user => `
+    <button class="user-pill ${user.id === state.currentUserId ? 'active' : ''}" onclick="switchUser('${user.id}')">
+      ${user.isLeader ? '👔' : '👤'} ${user.name}
+    </button>
+  `).join('');
+  document.getElementById('urlPreviewText').textContent = getVirtualUrl();
+}
+
+function renderSidebar() {
+  const u = currentUser();
+  const teamTodayCount = TASKS.filter(t => !isPrivateTask(t) && isTodayRelevant(t)).length;
+  const inboxCount = TASKS.filter(t => isPrivateTask(t) && t.creatorId === u.id).length;
+  const myCount = TASKS.filter(t => isVisibleToCurrentUser(t) && t.assigneeId === u.id && t.status !== 'DONE').length;
+
+  const smartItems = [
+    { key: 'team_today', icon: '👥', label: '团队今日动态', badge: '新', count: teamTodayCount },
+    { key: 'today', icon: '📅', label: '今天 & 逾期预警', count: TASKS.filter(t => isVisibleToCurrentUser(t) && isTodayRelevant(t)).length },
+    { key: 'my', icon: '👤', label: '我负责的任务', count: myCount },
+    { key: 'inbox', icon: '📥', label: '个人收集箱 (私密)', count: inboxCount },
+  ];
+
+  document.getElementById('smartNavList').innerHTML = smartItems.map(item => `
+    <div class="nav-item ${state.nav === item.key ? 'active' : ''}" onclick="setNav('${item.key}')">
+      <div class="nav-item-left">
+        <span>${item.icon}</span>
+        <span class="nav-item-label">${item.label}</span>
+        ${item.badge ? `<span class="nav-new-tag">${item.badge}</span>` : ''}
+      </div>
+      <span class="nav-count tnum">${item.count}</span>
+    </div>
+  `).join('');
+
+  document.getElementById('projectNavList').innerHTML = PROJECTS.map(p => {
+    const cnt = TASKS.filter(t => t.projectId === p.id).length;
+    return `
+      <div class="nav-item ${state.nav === 'proj:' + p.id ? 'active' : ''}" onclick="setNav('proj:${p.id}')">
+        <div class="nav-item-left">
+          <span class="proj-dot" style="background:${p.color}"></span>
+          <span class="nav-item-label">${p.name}</span>
+        </div>
+        <span class="proj-chip tnum">${cnt}</span>
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('currentUserCard').innerHTML = `
+    <div class="avatar" style="background:${u.color}">${u.name[0]}</div>
+    <div style="min-width:0">
+      <div style="font-weight:700;font-size:13.5px">${u.name}</div>
+      <div style="font-size:11.5px;color:var(--md-on-surface-variant)">${u.role}</div>
+    </div>
+  `;
+}
+
+function renderHeader() {
+  const titleGroup = document.getElementById('headerTitleGroup');
+  const actions = document.getElementById('headerActions');
+  const hoursMount = document.getElementById('projectHoursMount');
+  const filterBar = document.getElementById('filterBar');
+
+  hoursMount.innerHTML = '';
+
+  const domainSelectHtml = `
+    <select class="select" onchange="setDomainFilter(this.value)">
+      <option value="ALL" ${state.domainFilter==='ALL'?'selected':''}>全部领域</option>
+      ${Object.entries(DOMAIN_META).map(([k, v]) => `<option value="${k}" ${state.domainFilter===k?'selected':''}>${v.label}</option>`).join('')}
+    </select>
+  `;
+  const memberSelectHtml = `
+    <select class="select" onchange="setMemberFilter(this.value)">
+      <option value="ALL" ${state.memberFilter==='ALL'?'selected':''}>👤 全部成员</option>
+      ${USERS.map(u => `<option value="${u.id}" ${state.memberFilter===u.id?'selected':''}>${u.name}</option>`).join('')}
+    </select>
+  `;
+  const statusSelectHtml = `
+    <select class="select" onchange="setStatusFilter(this.value)">
+      <option value="ALL" ${state.statusFilter==='ALL'?'selected':''}>全部状态</option>
+      <option value="IN_PROGRESS" ${state.statusFilter==='IN_PROGRESS'?'selected':''}>进行中</option>
+      <option value="TODO" ${state.statusFilter==='TODO'?'selected':''}>待开始</option>
+      <option value="DONE" ${state.statusFilter==='DONE'?'selected':''}>已完成</option>
+      <option value="ALERT" ${state.statusFilter==='ALERT'?'selected':''}>阻塞 / 逾期</option>
+    </select>
+  `;
+
+  if (state.nav === 'team_today') {
+    titleGroup.innerHTML = `
+      <span class="ws-title">👥 团队今日动态</span>
+      <span class="tag tag-daily tnum">${TODAY} · 领导全员视角</span>
+    `;
+    actions.innerHTML = `
+      <button class="btn btn-teal" onclick="openNewTaskModal('TEAM')">+ 记日常事务</button>
+      <button class="btn btn-primary" onclick="openNewTaskModal()">+ 新建任务</button>
+    `;
+    filterBar.innerHTML = `
+      <div class="segmented">
+        <button class="${state.sourceFilter==='ALL'?'active':''}" onclick="setSourceFilter('ALL')">全部事项</button>
+        <button class="${state.sourceFilter==='TEAM'?'active':''}" onclick="setSourceFilter('TEAM')">🏢 仅日常事务</button>
+        <button class="${state.sourceFilter==='PROJECT'?'active':''}" onclick="setSourceFilter('PROJECT')">📁 仅项目任务</button>
+      </div>
+      ${domainSelectHtml}
+      ${memberSelectHtml}
+      ${statusSelectHtml}
+      <input class="input" style="width:170px" placeholder="搜索任务/日常事务..." value="${state.keyword}" oninput="setKeyword(this.value)" />
+    `;
+  } else if (state.nav.startsWith('proj:')) {
+    const projId = state.nav.slice(5);
+    const proj = getProject(projId);
+    const pTasks = TASKS.filter(t => t.projectId === projId);
+    const totEst = pTasks.reduce((s, t) => s + t.estimatedHours, 0);
+    const totAct = pTasks.reduce((s, t) => s + t.actualHours, 0);
+    const myTasks = pTasks.filter(t => t.assigneeId === state.currentUserId);
+    const myEst = myTasks.reduce((s, t) => s + t.estimatedHours, 0);
+    const myAct = myTasks.reduce((s, t) => s + t.actualHours, 0);
+
+    titleGroup.innerHTML = `
+      <span class="ws-title">📁 ${proj.name}</span>
+      <span class="tag tag-proj">${proj.type === 'CONTRACT' ? '合同项目' : '非合同项目'}</span>
+      <span style="font-size:12px;color:var(--md-on-surface-variant)" class="tnum">${proj.start} ~ ${proj.end}</span>
+    `;
+    actions.innerHTML = `
+      <div class="segmented">
+        <button class="${state.projTab === 'gantt' ? 'active' : ''}" onclick="setProjTab('gantt')">甘特图</button>
+        <button class="${state.projTab === 'list' ? 'active' : ''}" onclick="setProjTab('list')">任务清单</button>
+      </div>
+      <button class="btn btn-primary" onclick="openNewTaskModal('PROJECT', '${proj.id}')">+ 新建任务</button>
+    `;
+
+    // Compact Collapsible Hours Strip (Default Collapsed!)
+    const byMem = USERS.map(u => {
+      const mt = pTasks.filter(t => t.assigneeId === u.id);
+      return { u, est: mt.reduce((s, t) => s + t.estimatedHours, 0), act: mt.reduce((s, t) => s + t.actualHours, 0), cnt: mt.length };
+    }).filter(x => x.cnt > 0);
+
+    hoursMount.innerHTML = `
+      <div class="hours-strip tnum">
+        <div class="hours-strip-top">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span class="hours-pill">范围总用时 <b>预计 ${totEst}h / 实际 ${totAct}h</b></span>
+            <span class="hours-pill mine" onclick="setMemberFilter(state.memberFilter==='${state.currentUserId}'?'ALL':'${state.currentUserId}')">
+              我(${currentUser().name}) <b>估 ${myEst}h / 实 ${myAct}h</b>
+            </span>
+          </div>
+          <button class="btn btn-sm" onclick="toggleHoursStrip()">
+            ${state.hoursStripExpanded ? '收起工时明细 ▲' : '展开人员工时明细 ▼（默认收起释放甘特高度）'}
+          </button>
+        </div>
+        ${state.hoursStripExpanded ? `
+          <div class="hours-details">
+            ${byMem.map(m => `
+              <span class="member-hours-chip ${state.memberFilter===m.u.id?'active':''}" onclick="setMemberFilter(state.memberFilter==='${m.u.id}'?'ALL':'${m.u.id}')">
+                <b>${m.u.name}</b> 估 ${m.est}h / 实 ${m.act}h (${m.cnt}项)
+              </span>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    filterBar.innerHTML = `
+      ${domainSelectHtml}
+      ${memberSelectHtml}
+      ${statusSelectHtml}
+      <input class="input" style="width:170px" placeholder="搜索本项目任务..." value="${state.keyword}" oninput="setKeyword(this.value)" />
+    `;
+  } else {
+    const titles = {
+      today: '📅 今天 & 逾期预警',
+      my: `👤 ${currentUser().name} 负责的任务`,
+      inbox: `📥 ${currentUser().name} 的个人收集箱（私密）`,
+    };
+    titleGroup.innerHTML = `<span class="ws-title">${titles[state.nav]}</span>`;
+    actions.innerHTML = `
+      <button class="btn btn-primary" onclick="openNewTaskModal('${state.nav === 'inbox' ? 'PRIVATE' : 'TEAM'}')">+ 新建任务</button>
+    `;
+    filterBar.innerHTML = `
+      ${state.nav === 'today' ? `
+        <div class="segmented">
+          <button class="${state.sourceFilter==='ALL'?'active':''}" onclick="setSourceFilter('ALL')">全部</button>
+          <button class="${state.sourceFilter==='TEAM'?'active':''}" onclick="setSourceFilter('TEAM')">🏢 日常</button>
+          <button class="${state.sourceFilter==='PROJECT'?'active':''}" onclick="setSourceFilter('PROJECT')">📁 项目</button>
+        </div>
+      ` : ''}
+      ${domainSelectHtml}
+      ${state.nav === 'today' ? memberSelectHtml : ''}
+      <input class="input" style="width:190px" placeholder="搜索任务标题..." value="${state.keyword}" oninput="setKeyword(this.value)" />
+    `;
+  }
+}
+
+function renderTaskRowHtml(t, options = {}) {
+  const assignee = getUser(t.assigneeId);
+  const proj = t.projectId ? getProject(t.projectId) : null;
+  const dom = DOMAIN_META[t.domain] || DOMAIN_META.GENERAL;
+  const overdue = isOverdue(t);
+
+  let originBadge = '';
+  if (t.projectId && proj) {
+    originBadge = `<span class="tag tag-proj">📁 ${proj.name}</span>`;
+  } else if (t.visibility === 'TEAM') {
+    originBadge = `<span class="tag tag-daily">🏢 日常事务 · 不进甘特图</span>`;
+  } else {
+    originBadge = `<span class="tag tag-private">🔒 个人私密</span>`;
+  }
+
+  return `
+    <div class="task-row ${state.selectedTaskId === t.id ? 'selected' : ''}" onclick="openDrawer('${t.id}')">
+      <div class="task-left">
+        <input type="checkbox" class="task-check" ${t.status === 'DONE' ? 'checked' : ''} ${!canEditTask(t)?'disabled':''} onclick="toggleTaskDone(event, '${t.id}')" />
+        <div class="task-main">
+          <div class="task-title ${t.status === 'DONE' ? 'done' : ''}">${escapeHtml(t.title)}</div>
+          <div class="task-subline">
+            ${originBadge}
+            <span class="tag" style="background:${dom.bg};color:${dom.fg}">${dom.label}</span>
+            <span class="tag tag-status-${t.status}">${STATUS_LABEL[t.status]}</span>
+            ${overdue ? `<span class="tag tag-overdue">逾期 (${t.endDate})</span>` : ''}
+            ${options.showAssignee && assignee ? `<span>👤 ${assignee.name}</span>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="task-right tnum">
+        <span class="hours-text">${t.actualHours}h / ${t.estimatedHours}h</span>
+        <div class="progress-mini"><span style="width:${t.progress}%;background:${t.status==='DONE'?'#137333':(!t.projectId&&t.visibility==='TEAM')?'#00897b':'var(--md-primary)'}"></span></div>
+      </div>
+    </div>
+  `;
+}
+
+function filterTasksList(list) {
+  return list.filter(t => {
+    if (state.sourceFilter === 'PROJECT' && !t.projectId) return false;
+    if (state.sourceFilter === 'TEAM' && (t.projectId || t.visibility !== 'TEAM')) return false;
+    if (state.domainFilter !== 'ALL' && t.domain !== state.domainFilter) return false;
+    if (state.memberFilter !== 'ALL' && t.assigneeId !== state.memberFilter) return false;
+    if (state.statusFilter === 'ALERT') {
+      if (t.status !== 'BLOCKED' && !isOverdue(t)) return false;
+    } else if (state.statusFilter !== 'ALL' && t.status !== state.statusFilter) {
+      return false;
+    }
+    if (state.keyword.trim()) {
+      const kw = state.keyword.trim().toLowerCase();
+      if (!t.title.toLowerCase().includes(kw) && !(t.description || '').toLowerCase().includes(kw)) return false;
+    }
+    return true;
+  });
+}
+
+function renderMainContent() {
+  const el = document.getElementById('mainContent');
+
+  if (state.nav === 'team_today') {
+    const baseToday = TASKS.filter(t => !isPrivateTask(t) && isTodayRelevant(t));
+    const filtered = filterTasksList(baseToday);
+
+    const projCount = filtered.filter(t => Boolean(t.projectId)).length;
+    const dailyCount = filtered.filter(t => !t.projectId).length;
+    const alertCount = filtered.filter(t => t.status === 'BLOCKED' || isOverdue(t)).length;
+    const totalEst = filtered.reduce((s, t) => s + t.estimatedHours, 0).toFixed(1);
+    const totalAct = filtered.reduce((s, t) => s + t.actualHours, 0).toFixed(1);
+
+    const idleUsers = USERS.filter(u => !filtered.some(t => t.assigneeId === u.id));
+
+    let html = `
+      <div class="kpi-grid tnum">
+        <div class="kpi-card">
+          <div class="kpi-label">今日团队事项总计</div>
+          <div class="kpi-value">${filtered.length} <span class="kpi-sub">项（不含个人私密）</span></div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">绑定项目任务</div>
+          <div class="kpi-value" style="color:var(--md-primary)">${projCount} <span class="kpi-sub">项 · 同步甘特图</span></div>
+        </div>
+        <div class="kpi-card teal">
+          <div class="kpi-label" style="color:var(--daily-fg);font-weight:700">无项目日常事务</div>
+          <div class="kpi-value" style="color:var(--daily-fg)">${dailyCount} <span class="kpi-sub" style="color:var(--daily-fg)">项 · 不进甘特图</span></div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">今日实耗 / 预计工时</div>
+          <div class="kpi-value">${totalAct}<span class="kpi-sub">/${totalEst}h</span>
+            ${alertCount > 0 ? `<span class="tag tag-overdue" style="margin-left:auto">${alertCount} 风险</span>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="segmented">
+            <button class="${state.teamViewMode === 'by_member' ? 'active' : ''}" onclick="setTeamViewMode('by_member')">按成员看板</button>
+            <button class="${state.teamViewMode === 'flat' ? 'active' : ''}" onclick="setTeamViewMode('flat')">平铺明细</button>
+          </div>
+          ${state.teamViewMode === 'by_member' && state.memberFilter === 'ALL' && idleUsers.length > 0 ? `
+            <button class="btn btn-text btn-sm" onclick="toggleIdleMembers()">
+              ${state.showIdleMembers ? `隐藏今日无安排成员 (${idleUsers.length})` : `显示今日无安排成员 (+${idleUsers.length})`}
+            </button>
+          ` : ''}
+        </div>
+        <span style="font-size:12px;color:var(--md-on-surface-variant)">
+          💡 蓝色 = 项目任务（进甘特图）｜ 青色 = 团队日常事务（不进甘特图，仅作今日协同透明）
+        </span>
+      </div>
+    `;
+
+    if (state.teamViewMode === 'by_member') {
+      const targetUsers = state.memberFilter === 'ALL'
+        ? USERS.filter(u => state.showIdleMembers || filtered.some(t => t.assigneeId === u.id))
+        : USERS.filter(u => u.id === state.memberFilter);
+
+      html += `<div class="member-grid">`;
+      for (const member of targetUsers) {
+        const mTasks = filtered.filter(t => t.assigneeId === member.id);
+        const projH = +mTasks.filter(t => Boolean(t.projectId)).reduce((s, t) => s + t.estimatedHours, 0).toFixed(1);
+        const dailyH = +mTasks.filter(t => !t.projectId).reduce((s, t) => s + t.estimatedHours, 0).toFixed(1);
+        const sumH = projH + dailyH;
+        const projPct = (projH / Math.max(sumH, 8)) * 100;
+        const dailyPct = (dailyH / Math.max(sumH, 8)) * 100;
+
+        html += `
+          <div class="member-card">
+            <div class="member-card-head">
+              <div class="member-meta">
+                <div class="avatar" style="background:${member.color}">${member.name[0]}</div>
+                <div>
+                  <div class="member-name">${member.name}</div>
+                  <div class="member-role">@${member.username} · ${member.role} · ${mTasks.length} 项</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="workload-pill tnum">项目 ${projH}h · 日常 ${dailyH}h</span>
+                <button class="btn btn-sm" style="border-color:var(--daily-border);color:var(--daily-fg)" onclick="openNewTaskModal('TEAM', null, '${member.id}')">+ 日常</button>
+              </div>
+            </div>
+            <div class="member-hours-bar">
+              <div class="bar-proj" style="width:${projPct}%"></div>
+              <div class="bar-daily" style="width:${dailyPct}%"></div>
+            </div>
+            <div>
+              ${mTasks.length === 0
+                ? `<div class="empty-member">今日暂无匹配的项目任务或日常事务</div>`
+                : mTasks.map(t => renderTaskRowHtml(t, { showAssignee: false })).join('')}
+            </div>
+          </div>
+        `;
+      }
+      html += `</div>`;
+    } else {
+      html += `
+        <div class="list-card">
+          <div class="list-card-head">
+            <span>今日团队事项平铺明细（${filtered.length}）</span>
+          </div>
+          ${filtered.length === 0
+            ? `<div class="empty-member">暂无匹配记录</div>`
+            : filtered.map(t => renderTaskRowHtml(t, { showAssignee: true })).join('')}
+        </div>
+      `;
+    }
+    el.innerHTML = html;
+    return;
+  }
+
+  if (state.nav.startsWith('proj:')) {
+    const projId = state.nav.slice(5);
+    const proj = getProject(projId);
+    const pTasks = filterTasksList(TASKS.filter(t => t.projectId === projId));
+    const hiddenDailyCount = TASKS.filter(t => !t.projectId && t.visibility === 'TEAM').length;
+
+    let html = `
+      <div class="info-banner">
+        <div>
+          📊 <b>甘特图纯净隔离保护中：</b>仅展示绑定到「<b>${proj.name}</b>」的任务（${pTasks.length} 项）。团队当前有 <b>${hiddenDailyCount} 条无项目日常事务</b>，<b>不会</b>混入此甘特图。
+        </div>
+        <button class="btn btn-sm" onclick="setNav('team_today')">回团队今日动态</button>
+      </div>
+    `;
+
+    if (state.projTab === 'gantt') {
+      const days = 9;
+      const dayBase = new Date('2026-12-19T00:00:00').getTime();
+      html += `
+        <div class="gantt-wrap">
+          <table class="gantt-grid">
+            <thead>
+              <tr>
+                <th style="width:280px">项目任务（仅限本项目）</th>
+                <th style="width:86px">执行人</th>
+                <th style="width:88px">状态</th>
+                <th>排期甘特轴（12/19 ~ 12/27）</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${pTasks.length === 0 ? `<tr><td colspan="4" class="empty-member">当前筛选条件下暂无项目任务</td></tr>` : pTasks.map(t => {
+                const u = getUser(t.assigneeId);
+                const s = Math.max(0, Math.round((new Date((t.startDate || TODAY) + 'T00:00:00').getTime() - dayBase) / 86400000));
+                const e = Math.max(s, Math.round((new Date((t.endDate || TODAY) + 'T00:00:00').getTime() - dayBase) / 86400000));
+                const leftPct = Math.min(88, (s / days) * 100);
+                const widthPct = Math.max(11, Math.min(100 - leftPct, ((e - s + 1) / days) * 100));
+                return `
+                  <tr>
+                    <td style="font-weight:600;cursor:pointer" onclick="openDrawer('${t.id}')">${escapeHtml(t.title)}</td>
+                    <td>${u ? u.name : '未指派'}</td>
+                    <td><span class="tag tag-status-${t.status}">${STATUS_LABEL[t.status]}</span></td>
+                    <td class="gantt-timeline-cell">
+                      <div class="gantt-bar ${t.status === 'DONE' ? 'done' : ''}" style="margin-left:${leftPct}%;width:${widthPct}%" onclick="openDrawer('${t.id}')">
+                        ${t.progress}% · ${t.startDate?.slice(5) || ''}~${t.endDate?.slice(5) || ''}
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      html += `
+        <div class="list-card">
+          <div class="list-card-head"><span>${proj.name} · 任务清单 (${pTasks.length})</span></div>
+          ${pTasks.length === 0 ? `<div class="empty-member">暂无匹配任务</div>` : pTasks.map(t => renderTaskRowHtml(t, { showAssignee: true })).join('')}
+        </div>
+      `;
+    }
+    el.innerHTML = html;
+    return;
+  }
+
+  let list = [];
+  if (state.nav === 'today') {
+    list = filterTasksList(TASKS.filter(t => isVisibleToCurrentUser(t) && isTodayRelevant(t)));
+  } else if (state.nav === 'my') {
+    list = filterTasksList(TASKS.filter(t => isVisibleToCurrentUser(t) && t.assigneeId === state.currentUserId));
+  } else if (state.nav === 'inbox') {
+    list = filterTasksList(TASKS.filter(t => isPrivateTask(t) && t.creatorId === state.currentUserId));
+  }
+
+  const banner = state.nav === 'inbox' ? `
+    <div class="info-banner" style="background:#f1f3f4;border-color:#cbd5e1;color:#334155;">
+      🔒 <b>个人私密空间：</b>此处仅展示 <b>${currentUser().name}</b> 自己的私密待办。切换顶部视角验证：上级与同事完全不可见。
+    </div>
+  ` : '';
+
+  el.innerHTML = `
+    ${banner}
+    <div class="list-card">
+      <div class="list-card-head"><span>任务列表 (${list.length})</span></div>
+      ${list.length === 0
+        ? `<div class="empty-member">当前视图暂无任务，点击右上角「+ 新建任务」体验</div>`
+        : list.map(t => renderTaskRowHtml(t, { showAssignee: true })).join('')}
+    </div>
+  `;
+}
+
+function openDrawer(taskId) {
+  state.selectedTaskId = taskId;
+  state.saveStatus = 'idle';
+  renderProtoBar();
+  renderMainContent();
+  renderDrawer();
+  document.getElementById('drawerBackdrop').classList.add('open');
+  document.getElementById('detailDrawer').classList.add('open');
+}
+
+function closeDrawer() {
+  state.selectedTaskId = null;
+  document.getElementById('drawerBackdrop').classList.remove('open');
+  document.getElementById('detailDrawer').classList.remove('open');
+  renderProtoBar();
+  renderMainContent();
+}
+
+function renderDrawer() {
+  const t = TASKS.find(x => x.id === state.selectedTaskId);
+  if (!t) return;
+  const proj = t.projectId ? getProject(t.projectId) : null;
+  const creator = getUser(t.creatorId);
+  const editable = canEditTask(t);
+
+  document.getElementById('drawerDelBtn').style.display = editable ? 'inline-flex' : 'none';
+
+  const badge = t.projectId && proj
+    ? `<span class="tag tag-proj">📁 ${proj.name}</span>`
+    : t.visibility === 'TEAM'
+      ? `<span class="tag tag-daily">🏢 团队日常 · 不进甘特图</span>`
+      : `<span class="tag tag-private">🔒 个人私密待办</span>`;
+
+  const saveHtml = state.saveStatus === 'saving'
+    ? `<span class="save-pill saving">保存中...</span>`
+    : state.saveStatus === 'saved'
+      ? `<span class="save-pill">已自动保存 ✓</span>`
+      : '';
+
+  document.getElementById('drawerHeadBadges').innerHTML = `${badge}<span class="tag tag-status-${t.status}">${STATUS_LABEL[t.status]}</span>${saveHtml}`;
+
+  const permMsg = !t.projectId && t.visibility === 'TEAM' && !editable
+    ? '团队日常透明只读模式（仅创建人、执行人或管理员可编辑，所有成员可发表评论/批注）'
+    : editable
+      ? '完整编辑权限（修改字段失焦后自动保存，顶部显示保存状态）'
+      : '只读查看模式（可发表协作评论）';
+
+  document.getElementById('drawerBody').innerHTML = `
+    <div class="perm-alert ${editable ? 'edit' : ''}">${permMsg}</div>
+
+    ${!t.projectId && editable ? `
+      <div style="padding:10px 12px;border-radius:10px;background:#f8fafd;border:1px dashed var(--md-outline-variant);display:flex;flex-direction:column;gap:8px;">
+        <div style="font-size:11.5px;font-weight:700;color:var(--md-on-surface-variant)">
+          归属与可见性调整（无项目任务不进甘特图）
+        </div>
+        ${isPrivateTask(t) ? `
+          <button class="btn btn-sm" style="border-color:var(--daily-border);color:var(--daily-fg)" onclick="convertVisibility('${t.id}', 'TEAM')">🏢 公开为团队日常事务（领导可见）</button>
+        ` : (t.creatorId === state.currentUserId || currentUser().isLeader) ? `
+          <button class="btn btn-sm" onclick="convertVisibility('${t.id}', 'PRIVATE')">🔒 转为个人私密待办（仅自己可见）</button>
+        ` : ''}
+        <div style="display:flex;gap:6px;align-items:center;">
+          <select class="select" id="drawerBindProj" style="flex:1">
+            <option value="">若需纳入甘特排期，可转入项目...</option>
+            ${PROJECTS.map(p => `<option value="${p.id}">${p.name}</option>`).join('')}
+          </select>
+          <button class="btn btn-primary btn-sm" onclick="bindTaskToProject('${t.id}')">转入</button>
+        </div>
+      </div>
+    ` : ''}
+
+    <div class="field-group">
+      <label class="field-label">任务标题</label>
+      <input class="input" ${!editable?'disabled':''} value="${escapeHtml(t.title)}" onchange="updateTaskField('${t.id}', 'title', this.value)" />
+    </div>
+
+    <div class="grid-2">
+      <div class="field-group">
+        <label class="field-label">状态</label>
+        <select class="select" ${!editable?'disabled':''} onchange="updateTaskField('${t.id}', 'status', this.value)">
+          ${Object.entries(STATUS_LABEL).map(([k, v]) => `<option value="${k}" ${t.status===k?'selected':''}>${v}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field-group">
+        <label class="field-label">执行人</label>
+        <select class="select" ${(!editable || isPrivateTask(t))?'disabled':''} onchange="updateTaskField('${t.id}', 'assigneeId', this.value)">
+          ${USERS.map(u => `<option value="${u.id}" ${t.assigneeId===u.id?'selected':''}>${u.name}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="field-group">
+        <label class="field-label">预计耗时 (h)</label>
+        <input class="input tnum" type="number" step="0.5" min="0" ${!editable?'disabled':''} value="${t.estimatedHours}" onchange="updateTaskField('${t.id}', 'estimatedHours', Number(this.value)||0)" />
+      </div>
+      <div class="field-group">
+        <label class="field-label">实际耗时 (h)</label>
+        <input class="input tnum" type="number" step="0.5" min="0" ${!editable?'disabled':''} value="${t.actualHours}" onchange="updateTaskField('${t.id}', 'actualHours', Number(this.value)||0)" />
+      </div>
+    </div>
+
+    <div class="field-group">
+      <label class="field-label">完成进度：<span class="tnum">${t.progress}%</span></label>
+      <input type="range" min="0" max="100" step="5" ${!editable?'disabled':''} value="${t.progress}" onchange="updateTaskField('${t.id}', 'progress', Number(this.value))" />
+    </div>
+
+    <div class="field-group">
+      <label class="field-label">说明</label>
+      <textarea class="input" rows="3" ${!editable?'disabled':''} onchange="updateTaskField('${t.id}', 'description', this.value)">${escapeHtml(t.description || '')}</textarea>
+    </div>
+
+    <div style="font-size:11.5px;color:var(--md-on-surface-variant)">
+      创建人：${creator ? creator.name : '-'} · 日期：${t.startDate || '-'} ~ ${t.endDate || '-'}
+    </div>
+
+    <div style="border-top:1px solid var(--md-outline-variant);padding-top:11px;display:flex;flex-direction:column;gap:8px;">
+      <div style="font-size:12.5px;font-weight:700">进展备注 / 领导批注 (${t.comments.length})</div>
+      ${t.comments.map(c => `
+        <div style="padding:8px 10px;border-radius:8px;background:var(--md-surface-low);font-size:12.5px">
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--md-on-surface-variant);margin-bottom:3px">
+            <b>${escapeHtml(c.author)}</b><span>${c.time}</span>
+          </div>
+          <div>${escapeHtml(c.text)}</div>
+        </div>
+      `).join('')}
+      <div style="display:flex;gap:6px;">
+        <input class="input" id="drawerCommentInput" style="flex:1" placeholder="写一条进展同步或领导批注..." onkeydown="if(event.key==='Enter') addComment('${t.id}')" />
+        <button class="btn btn-primary btn-sm" onclick="addComment('${t.id}')">发送</button>
+      </div>
+    </div>
+  `;
+}
+
+function openDeleteConfirm() {
+  const t = TASKS.find(x => x.id === state.selectedTaskId);
+  if (!t) return;
+  document.getElementById('deleteConfirmText').textContent = `确定将「${t.title}」移至软删除归档吗？历史操作日志仍会保留以供追溯。`;
+  document.getElementById('deleteConfirmBackdrop').classList.add('open');
+}
+function closeDeleteConfirm() {
+  document.getElementById('deleteConfirmBackdrop').classList.remove('open');
+}
+function confirmDeleteTask() {
+  TASKS = TASKS.filter(x => x.id !== state.selectedTaskId);
+  closeDeleteConfirm();
+  closeDrawer();
+  renderAll();
+  showToast('记录已软删除归档');
+}
+
+// New Task Modal
+function openNewTaskModal(presetMode, presetProjectId, presetAssigneeId) {
+  const defaultMode = presetMode || (state.nav.startsWith('proj:') ? 'PROJECT' : state.nav === 'inbox' ? 'PRIVATE' : 'TEAM');
+  state.modalMode = defaultMode;
+  state.showAdvanced = false;
+
+  document.getElementById('ntTitle').value = '';
+  document.getElementById('ntDesc').value = '';
+  document.getElementById('ntStart').value = TODAY;
+  document.getElementById('ntEnd').value = defaultMode === 'PROJECT' ? '2026-12-30' : TODAY;
+  document.getElementById('ntEst').value = defaultMode === 'PROJECT' ? 8 : 1.5;
+  document.getElementById('ntStatus').value = defaultMode === 'PROJECT' ? 'TODO' : 'IN_PROGRESS';
+  document.getElementById('ntDailyDomain').value = 'GENERAL';
+
+  const projSelect = document.getElementById('ntProjectId');
+  projSelect.innerHTML = PROJECTS.map(p => `<option value="${p.id}">${p.name}</option>`).join('');
+  if (presetProjectId) projSelect.value = presetProjectId;
+  else if (state.nav.startsWith('proj:')) projSelect.value = state.nav.slice(5);
+
+  const assigneeSelect = document.getElementById('ntAssigneeId');
+  assigneeSelect.innerHTML = USERS.map(u => `<option value="${u.id}">${u.name}（${u.role}）</option>`).join('');
+  assigneeSelect.value = presetAssigneeId || state.currentUserId;
+
+  renderModalModeUI();
+  document.getElementById('newTaskBackdrop').classList.add('open');
+  setTimeout(() => document.getElementById('ntTitle').focus(), 40);
+}
+
+function closeNewTaskModal() {
+  document.getElementById('newTaskBackdrop').classList.remove('open');
+}
+
+function selectModalMode(mode) {
+  state.modalMode = mode;
+  document.getElementById('ntEnd').value = mode === 'PROJECT' ? '2026-12-30' : TODAY;
+  document.getElementById('ntEst').value = mode === 'PROJECT' ? 8 : 1.5;
+  renderModalModeUI();
+}
+
+function toggleAdvancedFields() {
+  state.showAdvanced = !state.showAdvanced;
+  renderModalModeUI();
+}
+
+function renderModalModeUI() {
+  const modes = [
+    { key: 'TEAM', activeClass: 'active-daily', title: '🏢 团队日常事务', desc: '不绑定任何项目，同步今天在干什么', badges: ['不进甘特图', '领导可见'] },
+    { key: 'PROJECT', activeClass: 'active-project', title: '📁 绑定到项目', desc: '归属具体项目，纳入排期与工时', badges: ['同步甘特图', '全员透明'] },
+    { key: 'PRIVATE', activeClass: 'active-private', title: '🔒 个人私密待办', desc: '存入个人收集箱，自己记备忘', badges: ['仅自己可见', '不进甘特图'] },
+  ];
+
+  document.getElementById('modeSelector').innerHTML = modes.map(m => `
+    <div class="mode-card ${state.modalMode === m.key ? m.activeClass : ''}" onclick="selectModalMode('${m.key}')">
+      <div class="mode-card-title">${m.title}</div>
+      <div class="mode-card-desc">${m.desc}</div>
+      <div class="mode-badges">${m.badges.map(b => `<span class="mode-badge">${b}</span>`).join('')}</div>
+    </div>
+  `).join('');
+
+  document.getElementById('ntProjectSection').style.display = state.modalMode === 'PROJECT' ? 'flex' : 'none';
+  document.getElementById('ntDailyNotice').style.display = state.modalMode === 'TEAM' ? 'block' : 'none';
+  document.getElementById('ntPrivateNotice').style.display = state.modalMode === 'PRIVATE' ? 'block' : 'none';
+  document.getElementById('ntAdvancedFields').style.display = state.showAdvanced ? 'grid' : 'none';
+  document.getElementById('advToggleBtn').textContent = state.showAdvanced
+    ? '▲ 收起更多排期属性'
+    : '▼ 展开更多排期属性（迭代 / 分类 / 关联需求 / 阶段）';
+
+  const dailyDomWrap = document.getElementById('ntDailyDomainWrap');
+  const metaGrid = document.getElementById('ntMetaGrid');
+  dailyDomWrap.style.display = state.modalMode === 'TEAM' ? 'flex' : 'none';
+  metaGrid.className = state.modalMode === 'TEAM' ? 'grid-4' : 'grid-3';
+
+  const assigneeSel = document.getElementById('ntAssigneeId');
+  const assigneeWrap = document.getElementById('ntAssigneeWrap');
+  if (state.modalMode === 'PRIVATE') {
+    assigneeSel.value = state.currentUserId;
+    assigneeSel.disabled = true;
+    assigneeWrap.style.opacity = '0.55';
+  } else {
+    assigneeSel.disabled = false;
+    assigneeWrap.style.opacity = '1';
+  }
+
+  const submitBtn = document.getElementById('ntSubmitBtn');
+  submitBtn.className = state.modalMode === 'TEAM' ? 'btn btn-teal' : 'btn btn-primary';
+  submitBtn.textContent =
+    state.modalMode === 'TEAM' ? '创建团队日常事务' :
+    state.modalMode === 'PROJECT' ? '创建项目任务' : '存入个人收集箱';
+}
+
+function submitNewTask() {
+  const title = document.getElementById('ntTitle').value.trim();
+  if (!title) { showToast('请先输入任务标题'); return; }
+  const mode = state.modalMode;
+  const projectId = mode === 'PROJECT' ? document.getElementById('ntProjectId').value : null;
+  const status = document.getElementById('ntStatus').value;
+  const assigneeId = mode === 'PRIVATE' ? state.currentUserId : document.getElementById('ntAssigneeId').value;
+  const assignee = getUser(assigneeId);
+
+  const newTask = {
+    id: 't-' + Date.now(),
+    projectId,
+    visibility: mode === 'PRIVATE' ? 'PRIVATE' : 'TEAM',
+    title,
+    domain: mode === 'PROJECT'
+      ? document.getElementById('ntDomain').value
+      : mode === 'TEAM'
+        ? document.getElementById('ntDailyDomain').value
+        : 'GENERAL',
+    status,
+    priority: document.getElementById('ntPriority').value,
+    progress: status === 'DONE' ? 100 : status === 'IN_PROGRESS' ? 30 : 0,
+    assigneeId,
+    creatorId: state.currentUserId,
+    startDate: document.getElementById('ntStart').value || TODAY,
+    endDate: document.getElementById('ntEnd').value || TODAY,
+    estimatedHours: Number(document.getElementById('ntEst').value) || 0,
+    actualHours: status === 'DONE' ? (Number(document.getElementById('ntEst').value) || 0) : 0,
+    description: document.getElementById('ntDesc').value.trim(),
+    comments: [],
+  };
+
+  TASKS.unshift(newTask);
+  closeNewTaskModal();
+  renderAll();
+  openDrawer(newTask.id);
+
+  if (mode === 'TEAM') {
+    showToast(`已创建日常事务（执行人：${assignee.name}），未进入项目甘特图`);
+  } else if (mode === 'PROJECT') {
+    showToast(`已创建项目任务并同步至「${getProject(projectId).name}」甘特图`);
+  } else {
+    showToast('已存入个人收集箱（仅自己可见）');
+  }
+}
+
+function toggleTaskDone(e, id) {
+  e.stopPropagation();
+  const t = TASKS.find(x => x.id === id);
+  if (!t || !canEditTask(t)) return;
+  t.status = t.status === 'DONE' ? 'IN_PROGRESS' : 'DONE';
+  t.progress = t.status === 'DONE' ? 100 : 50;
+  renderAll();
+  if (state.selectedTaskId === id) renderDrawer();
+}
+
+function updateTaskField(id, field, val) {
+  const t = TASKS.find(x => x.id === id);
+  if (!t) return;
+  state.saveStatus = 'saving';
+  renderDrawer();
+  t[field] = val;
+  if (field === 'status' && val === 'DONE') t.progress = 100;
+  if (field === 'progress' && val === 100) t.status = 'DONE';
+  setTimeout(() => {
+    state.saveStatus = 'saved';
+    renderAll();
+    renderDrawer();
+  }, 160);
+}
+
+function convertVisibility(id, nextVis) {
+  const t = TASKS.find(x => x.id === id);
+  if (!t) return;
+  t.visibility = nextVis;
+  if (nextVis === 'PRIVATE') t.assigneeId = t.creatorId;
+  state.saveStatus = 'saved';
+  renderAll();
+  renderDrawer();
+  showToast(nextVis === 'TEAM' ? '已公开为团队日常事务，领导现在可见' : '已转为个人私密待办');
+}
+
+function bindTaskToProject(id) {
+  const projId = document.getElementById('drawerBindProj').value;
+  if (!projId) { showToast('请先选择目标项目'); return; }
+  const t = TASKS.find(x => x.id === id);
+  if (!t) return;
+  t.projectId = projId;
+  t.visibility = 'TEAM';
+  state.saveStatus = 'saved';
+  renderAll();
+  renderDrawer();
+  showToast(`已转入项目「${getProject(projId).name}」并同步甘特图`);
+}
+
+function addComment(id) {
+  const input = document.getElementById('drawerCommentInput');
+  const text = input.value.trim();
+  if (!text) return;
+  const t = TASKS.find(x => x.id === id);
+  t.comments.push({ author: currentUser().name, time: '刚刚', text });
+  input.value = '';
+  renderDrawer();
+}
+
+function switchUser(uid) {
+  state.currentUserId = uid;
+  const curTask = TASKS.find(x => x.id === state.selectedTaskId);
+  if (curTask && !isVisibleToCurrentUser(curTask)) closeDrawer();
+  renderAll();
+  if (state.selectedTaskId) renderDrawer();
+  showToast(`已切换为「${currentUser().name}」视角`);
+}
+
+function setNav(nav) {
+  state.nav = nav;
+  state.domainFilter = 'ALL';
+  state.memberFilter = 'ALL';
+  state.sourceFilter = 'ALL';
+  state.statusFilter = 'ALL';
+  state.keyword = '';
+  renderAll();
+}
+function setTeamViewMode(m) { state.teamViewMode = m; renderAll(); }
+function toggleIdleMembers() { state.showIdleMembers = !state.showIdleMembers; renderMainContent(); }
+function toggleHoursStrip() { state.hoursStripExpanded = !state.hoursStripExpanded; renderHeader(); }
+function setSourceFilter(f) { state.sourceFilter = f; renderAll(); }
+function setDomainFilter(d) { state.domainFilter = d; renderAll(); }
+function setStatusFilter(s) { state.statusFilter = s; renderAll(); }
+function setMemberFilter(m) { state.memberFilter = m; renderAll(); }
+function setKeyword(k) { state.keyword = k; renderMainContent(); }
+function setProjTab(tab) { state.projTab = tab; renderAll(); }
+
+function escapeHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+function renderAll() {
+  renderProtoBar();
+  renderSidebar();
+  renderHeader();
+  renderMainContent();
+}
+
+renderAll();
+</script>
+</body>
+</html>

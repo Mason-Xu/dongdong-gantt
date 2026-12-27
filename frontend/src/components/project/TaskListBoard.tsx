@@ -219,9 +219,38 @@ export const TaskListBoard: React.FC<Props> = ({
           {!project && t.project && (
             <Chip
               size="small"
-              label={t.project.name}
+              label={`📁 ${t.project.name}`}
               variant="outlined"
-              sx={{ height: 20, fontSize: 10.5, flexShrink: 0 }}
+              sx={{ height: 20, fontSize: 10.5, flexShrink: 0, bgcolor: '#eef6ff', borderColor: '#c2dcff', color: '#0b57d0' }}
+            />
+          )}
+
+          {!project && !t.project && t.visibility === 'TEAM' && (
+            <Chip
+              size="small"
+              label="🏢 日常事务 · 无项目"
+              sx={{
+                height: 20,
+                fontSize: 10.5,
+                flexShrink: 0,
+                bgcolor: '#e0f7f4',
+                color: '#00695c',
+                border: '1px solid #80cbc4',
+              }}
+            />
+          )}
+
+          {!project && !t.project && t.visibility !== 'TEAM' && (
+            <Chip
+              size="small"
+              label="🔒 个人私密"
+              sx={{
+                height: 20,
+                fontSize: 10.5,
+                flexShrink: 0,
+                bgcolor: '#f1f3f4',
+                color: '#5f6368',
+              }}
             />
           )}
 
